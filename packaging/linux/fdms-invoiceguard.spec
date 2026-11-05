@@ -1,0 +1,82 @@
+Name:           fdms-invoiceguard
+Version:        %{?ver}%{!?ver:4.1.0}
+Release:        3%{?dist}
+Summary:        FDMS InvoiceGuard - fiscal day invoice validator
+License:        Proprietary
+URL:            https://zerobug.invalid
+BuildArch:      noarch
+Source0:        fdms-invoiceguard-root.tar.gz
+Requires:       python3 >= 3.9
+Requires:       python3-tkinter
+Requires:       python3-pyodbc
+Requires:       python3-requests
+# Fedora/RHEL ship this as python3-xlsxwriter (case-sensitive). The old
+# python3-XlsxWriter spelling matched no package and broke `dnf install`.
+Requires:       python3-xlsxwriter
+Requires:       unixODBC
+Recommends:     msodbcsql18
+AutoReqProv:    no
+
+%description
+Pick a branch and the app reads its Fiscal Day Entry table, finds the most recent
+fiscal day that failed to close, and verifies every invoice of that day against
+ZIMRA FDMS, producing an Excel report.
+Needs Microsoft ODBC Driver 18 for SQL Server: run
+/usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh as root.
+
+%prep
+
+%build
+
+%install
+mkdir -p %{buildroot}
+tar -xzf %{SOURCE0} -C %{buildroot}
+
+%post
+if ! odbcinst -q -d 2>/dev/null | grep -qi "SQL Server"; then
+  echo "FDMS InvoiceGuard: SQL Server ODBC driver not found. Run: sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh"
+fi
+gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null || :
+update-desktop-database -q 2>/dev/null || :
+
+%posttrans
+# unixODBC on Fedora 42+ generates /etc/odbcinst.ini from drop-in snippets and
+# drops entries that packages write the old way, so msodbcsql18 can be installed
+# yet invisible to pyodbc. Re-register it as a drop-in if it is missing.
+if ! odbcinst -q -d 2>/dev/null | grep -qi "SQL Server"; then
+  drv="$(ls /opt/microsoft/msodbcsql18/lib64/libmsodbcsql-18.*.so.* 2>/dev/null | head -n1)"
+  if [ -n "$drv" ] && [ -d /usr/lib/odbc/odbcinst.d ] && command -v odbcinst-generate >/dev/null 2>&1; then
+    mkdir -p /etc/odbc/odbcinst.d
+    printf '[ODBC Driver 18 for SQL Server]\nDescription=Microsoft ODBC Driver 18 for SQL Server\nDriver=%s\nUsageCount=1\n' "$drv" \
+      > /etc/odbc/odbcinst.d/20-msodbcsql18.ini
+    odbcinst-generate || :
+  fi
+fi
+
+%files
+%dir /etc/fdms-invoiceguard
+%config(noreplace) /etc/fdms-invoiceguard/settings.json.example
+/usr/bin/fdms-invoiceguard
+/usr/bin/fdms-invoiceguard-cli
+/usr/lib/fdms-invoiceguard
+/usr/share/fdms-invoiceguard
+/usr/share/applications/fdms-invoiceguard.desktop
+/usr/share/icons/hicolor/256x256/apps/fdms-invoiceguard.png
+/usr/share/doc/fdms-invoiceguard
+
+%changelog
+* Wed Nov 04 2026 ZEROBUG INC <support@zerobug.invalid> - 4.1.0-3
+- Fix blank login dialog: grab_set() on an unmapped toplevel can raise
+  "grab failed: window not viewable" on KWin/Wayland, aborting the dialog
+  before its fields were built. Dialogs are now built hidden, mapped, centred
+  and grabbed safely.
+* Wed Nov 04 2026 ZEROBUG INC <support@zerobug.invalid> - 4.1.0-2
+- Fix Requires: python3-xlsxwriter (was python3-XlsxWriter, which no Fedora
+  package provides, so dnf refused to install)
+- %posttrans: re-register msodbcsql18 as an odbcinst drop-in when unixODBC's
+  generated /etc/odbcinst.ini has lost it
+* Wed Nov 04 2026 ZEROBUG INC <support@zerobug.invalid> - 4.1.0-1
+- v4.1: every fiscal day is tagged with its Reconciliation Mode (auto / manual /
+  auto-close failed); dashboard, history, CSV and Excel report show it too
+* Fri Oct 30 2026 ZEROBUG INC <support@zerobug.invalid> - 4.0.0-1
+- v4: branch-only workflow, automatic failed fiscal day detection, new UI

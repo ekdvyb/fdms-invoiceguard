@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=FDMS InvoiceGuard
+GenericName=Fiscal day invoice validator
+Comment=Find the failed fiscal day for a branch and verify its invoices with ZIMRA
+Exec=fdms-invoiceguard
+Icon=fdms-invoiceguard
+Terminal=false
+Categories=Office;Finance;Utility;
+Keywords=FDMS;ZIMRA;fiscal;invoice;

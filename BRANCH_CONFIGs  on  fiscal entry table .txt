@@ -1,0 +1,30 @@
+BRANCH_CONFIG = {
+    "Marondera": {Norich Sales Marondera - 2024$Fiscal Day Entry,
+    "Rusape":  "NORICH SALES RUSAPE - 2019$Fiscal Day Entry"
+    "Chinhoyi": {"db": "Chinhoyi-2019", "table": "NORICH SALES CHINHOYI - 2019$Fiscal Day Entry", "":
+    "Karoi": {"db": "Karoi", "table": "Norich Sales - Karoi$Fiscal Day Entry", "": 
+    "Bulawayo": {"db": "BYO-2019", "table": "NORICH SALES BULAWAYO - 2019$Fiscal Day Entry", "": 
+    "Bindura": {"db": "BINDURA-2019", "table": "NORICH SALES BINDURA - 2019$Fiscal Day Entry", "": 
+    "Graniteside": {"db": "GSIDE-2019", "table": "N RICHARDS GRANITESIDE - 2019$Fiscal Day Entry", 
+    "Chivhu": {"db": "CHIVHU-2019", "table": "BALMAIN STORES CHIVHU - 2019$Fiscal Day Entry", "": 
+    "Kwekwe": {"db": "KWEKWEWS", "table": "BALMAIN STORES - KWEKWE W_SALE$Fiscal Day Entry", "": 
+    "Gokwe": {"db": "Gokwe-2019", "table": "BALMAIN STORES GOKWE - 2019$Fiscal Day Entry", "": 
+    "Gweru": {"db": "GWERU-2019", "table": "BALMAIN STORES GWERU - 2019$Fiscal Day Entry", "": 
+    "Kadoma": {"db": "Kadoma-2019", "table": "N RICHARDS KADOMA - 2019$Fiscal Day Entry", "": 
+    "Masvingo HW": {"db": "MSVHW-2019", "table": "N Richards Masvingo HW - 2019$Fiscal Day Entry", "": 
+    "BeitBridge": {"db": "BBG-2024", "table": "N RICHARDS BEITBRIDGE - 2024$Fiscal Day Entry", "": 
+    "Bradburn": {"db": "BB-2019", "table": "N RICHARDS - BRADBURN 2021$Fiscal Day Entry", "": 
+    "Checheche": {"db": "Checheche-2024", "table": "N RICHARDS CHECHECHE WS - 2024$Fiscal Day Entry", "": 
+    "Chinge Hardware": {"db": "CHPHW", "table": "N RICHARDS CHINGE HW - 2019$Fiscal Day Entry", "": 
+    "Chinge Wholesale": {"db": "CHWS-2024", "table": "N RICHARDS CHINGE WS - 2024$Fiscal Day Entry",
+    "Chiredzi Wholesale": {"db": "CZIWS-2024", "table": "N RICHARDS CHIREDZI WS - 2024$Fiscal Day Entry", 
+    "Chiredzi Cash & Carry": {"db": "CZICC-2024", "table": "N RICHARDS CZI CASH & CARRY-24$Fiscal Day Entry", 
+    "Chiredzi Hardware": {"db": "CHZHW", "table": "N RICHARDS CHIREDZI HARDWARE$Fiscal Day Entry", 
+    "Chivi": {"db": "Chivi-2019", "table": "N RICHARDS CHIVI - 2019$Fiscal Day Entry", "": 
+    "Hurudza": {"db": "MSV-HURUDZA", "table": "N Richards Msv Hurudza Centre$Fiscal Day Entry", 
+    "Jerera": {"db": "JERERA-2024", "table": "N RICHARDS JERERA - 2024$Fiscal Day Entry", "": 
+    "Mpandawana": {"db": "Mpan-2024", "table": "N RICHARDS MUPANDAWANA- 2024$Fiscal Day Entry", 
+    "Masvingo Cash and Carry": {"db": "CC-2024", "table": "N RICHARDS CASH & CARRY - 2024$Fiscal Day Entry",
+    "Masvingo Wholesale": {"db": "WS-2024", "table": "N RICHARDS MASVINGO WS - 2024$Fiscal Day Entry"
+    "Nyika": {"db": "NYIKA-2024", "table": "N RICHARDS NYIKA WS - 2024$Fiscal Day Entry", "": 
+    "Zvishavane": {"db": "ZVISH-2019", "table": "TN Richards Zvishavane - 2019$Fiscal Day Entry", 

@@ -1,0 +1,716 @@
+"""
+FDMS InvoiceGuard - shared core (used by the desktop app AND the dashboard collector)
+
+Developer: ZEROBUG INC
+
+Responsibilities
+  * branch directory (IP / database / tables)           -> load_branches()
+  * per-user + machine settings                          -> Settings
+  * read-only, non-blocking SQL access to a branch       -> BranchSession
+  * Fiscal Day Entry discovery + status classification   -> classify_status(), FiscalDay
+  * "which day do I need to scan?" decision              -> decide_target()
+  * ZIMRA receipt verification                           -> verify_receipt()
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import re
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Optional
+
+APP_NAME = "FDMS InvoiceGuard"
+APP_VERSION = "v4.1.0"
+DEVELOPER = "ZEROBUG INC"
+SLUG = "fdms-invoiceguard"
+
+# --------------------------------------------------------------------------
+#  Paths
+# --------------------------------------------------------------------------
+def _frozen_dir() -> Optional[Path]:
+    return Path(sys._MEIPASS) if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS") else None
+
+
+def resource_path(name: str) -> Path:
+    """Find a bundled resource (PyInstaller, installed package, or source tree)."""
+    here = Path(__file__).resolve().parent
+    candidates = [
+        (_frozen_dir() or here) / name,
+        here / name,
+        here / "assets" / name,
+        Path(f"/usr/share/{SLUG}") / name,
+        Path(f"/usr/share/{SLUG}/assets") / name,
+    ]
+    for c in candidates:
+        if c.exists():
+            return c
+    return candidates[1]
+
+
+def user_config_dir() -> Path:
+    if sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+        return base / "FDMS_InvoiceGuard"
+    return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / SLUG
+
+
+def machine_config_dir() -> Path:
+    if sys.platform == "win32":
+        return Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / "FDMS_InvoiceGuard"
+    return Path("/etc") / SLUG
+
+
+def default_report_dir() -> Path:
+    home = Path.home()
+    if sys.platform == "win32":
+        base = Path(os.environ.get("USERPROFILE", home)) / "Desktop"
+    else:
+        base = home / "Documents"
+    return (base if base.exists() else home) / "FDMS_Reports"
+
+
+# --------------------------------------------------------------------------
+#  Settings
+# --------------------------------------------------------------------------
+DEFAULT_SETTINGS = {
+    "sql_user": "",
+    "sql_password": "",
+    "report_dir": "",
+    "workers": 25,            # parallel ZIMRA URL checks
+    "query_timeout": 30,      # seconds per SQL statement
+    "history_days": 5,        # fiscal days shown in the timeline
+    "search_depth": 2000,     # fiscal-day-entry rows scanned when hunting for a failed day
+    "auto_scan": False,       # start scanning immediately after the day is detected
+    "last_branch": "",
+    "status_map": {},         # raw status value (str) -> OPEN|CLOSING|CLOSED|FAILED  (for numeric option fields)
+    "recon_map": {},          # raw reconciliation mode -> AUTO|MANUAL|AUTO_FAILED  (for numeric option fields)
+    "columns": {},            # optional overrides: {"status": "Fiscal Day Status", "day_no": "...", ...}
+}
+
+
+class Settings(dict):
+    """dict with load/save. Machine-wide file gives defaults, per-user file overrides."""
+
+    def __init__(self, path: Optional[Path] = None):
+        super().__init__(DEFAULT_SETTINGS)
+        self.user_path = Path(path) if path else user_config_dir() / "settings.json"
+        layers = [machine_config_dir() / "settings.json"]
+        if getattr(sys, "frozen", False):
+            layers.append(Path(sys.executable).parent / "settings.json")
+        layers.append(self.user_path)
+        for p in layers:
+            try:
+                self.update(json.loads(p.read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                pass
+
+    def save(self) -> None:
+        self.user_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.user_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(dict(self), indent=2), encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)  # holds the SQL password
+        except OSError:
+            pass
+        tmp.replace(self.user_path)
+
+    @property
+    def configured(self) -> bool:
+        return bool(self["sql_user"] and self["sql_password"])
+
+
+def load_branches(path: Optional[Path] = None) -> dict:
+    """branches.json: user override > machine > bundled."""
+    for p in ([Path(path)] if path else [user_config_dir() / "branches.json",
+                                         machine_config_dir() / "branches.json",
+                                         resource_path("branches.json")]):
+        try:
+            data = json.loads(Path(p).read_text(encoding="utf-8"))
+            if data:
+                return data
+        except (OSError, ValueError):
+            continue
+    raise FileNotFoundError("branches.json not found")
+
+
+# --------------------------------------------------------------------------
+#  Fiscal day model + status classification
+# --------------------------------------------------------------------------
+OPEN, CLOSING, CLOSED, FAILED, UNKNOWN = "OPEN", "CLOSING", "CLOSED", "FAILED", "UNKNOWN"
+STATE_LABEL = {OPEN: "Open", CLOSING: "Closing", CLOSED: "Closed", FAILED: "Close failed", UNKNOWN: "Unknown"}
+
+# Reconciliation Mode tells us how the fiscal day was closed: automatically or manually.
+# AUTO_FAILED means the table explicitly says an automatic close failed.
+RECON_AUTO, RECON_MANUAL, RECON_AUTO_FAILED, RECON_UNKNOWN = "AUTO", "MANUAL", "AUTO_FAILED", "UNKNOWN"
+RECON_LABEL = {RECON_AUTO: "Auto", RECON_MANUAL: "Manual", RECON_AUTO_FAILED: "Auto close failed",
+               RECON_UNKNOWN: "Unknown"}
+RECON_VALUES = (RECON_AUTO, RECON_MANUAL, RECON_AUTO_FAILED)
+
+
+def classify_recon(raw, recon_map: Optional[dict] = None) -> str:
+    """Turn the Fiscal Day Entry 'Reconciliation Mode' value into AUTO / MANUAL / AUTO_FAILED.
+
+    ZIMRA's FDMS defines reconciliationMode as "automatically or manually".  Handles text such
+    as 'Automatic', 'Auto close', 'Manual', 'Auto close failed', plus numeric option values via
+    recon_map (e.g. {"0": "MANUAL", "1": "AUTO"}).
+    """
+    if raw is None:
+        return RECON_UNKNOWN
+    key = str(raw).strip()
+    if recon_map and key in recon_map:
+        v = str(recon_map[key]).upper()
+        if v in RECON_VALUES:
+            return v
+    norm = re.sub(r"[^a-z]", "", key.lower())
+    if not norm:
+        return RECON_UNKNOWN          # purely numeric / empty -> needs recon_map
+    failed = "fail" in norm or "error" in norm or "reject" in norm
+    if failed:
+        return RECON_MANUAL if "manual" in norm else RECON_AUTO_FAILED
+    if "manual" in norm or norm == "m":
+        return RECON_MANUAL
+    if "auto" in norm or norm == "a":
+        return RECON_AUTO
+    return RECON_UNKNOWN
+
+
+def classify_status(raw, status_map: Optional[dict] = None) -> str:
+    """Turn whatever the Fiscal Day Status column holds into one of the five states.
+
+    Handles ZIMRA wording (FiscalDayOpened / FiscalDayCloseInitiated / FiscalDayCloseFailed /
+    FiscalDayClosed), loose text ('Close Day Failed'), and numeric option values via status_map.
+    """
+    if raw is None:
+        return UNKNOWN
+    key = str(raw).strip()
+    if status_map and key in status_map:
+        v = str(status_map[key]).upper()
+        if v in (OPEN, CLOSING, CLOSED, FAILED):
+            return v
+    norm = re.sub(r"[^a-z]", "", key.lower())
+    if not norm:
+        return UNKNOWN          # purely numeric / empty -> needs status_map
+    if "fail" in norm or "error" in norm or "reject" in norm:
+        return FAILED
+    if "initiat" in norm or "closing" in norm or "pending" in norm or "progress" in norm:
+        return CLOSING
+    if "clos" in norm:
+        return CLOSED
+    if "open" in norm:
+        return OPEN
+    return UNKNOWN
+
+
+@dataclass
+class FiscalDay:
+    day_no: str
+    state: str = UNKNOWN
+    raw_status: str = ""
+    opened: Optional[dt.datetime] = None
+    closed: Optional[dt.datetime] = None
+    entry_no: int = 0
+    invoices: Optional[int] = None       # posted documents on that fiscal day
+    fiscalised: Optional[int] = None     # ... of which carry a QR code
+    recon_mode: str = ""                 # raw value of the Reconciliation Mode column
+    recon: str = RECON_UNKNOWN           # AUTO | MANUAL | AUTO_FAILED | UNKNOWN
+
+    @property
+    def seq(self) -> int:
+        try:
+            return int(str(self.day_no).strip())
+        except ValueError:
+            return 0
+
+    @property
+    def label(self) -> str:
+        return STATE_LABEL.get(self.state, self.state)
+
+    @property
+    def recon_label(self) -> str:
+        """Short human label for the reconciliation mode (raw value if it cannot be classified)."""
+        if self.recon == RECON_UNKNOWN:
+            return self.recon_mode or RECON_LABEL[RECON_UNKNOWN]
+        if self.recon == RECON_AUTO and self.state == FAILED:
+            return "Auto · failed"
+        if self.recon == RECON_MANUAL and self.state == FAILED:
+            return "Manual · failed"
+        return RECON_LABEL.get(self.recon, self.recon)
+
+
+@dataclass
+class Decision:
+    target: Optional[FiscalDay]
+    current: Optional[FiscalDay]
+    reason: str
+    found_in_recent: bool = True        # False -> target came from the wider search
+    level: str = "ok"                   # ok | warn | none
+
+
+def decide_target(days: list[FiscalDay], recent_n: int = 5) -> Decision:
+    """days: newest first, one entry per fiscal day.
+
+    * current day OPEN/CLOSING -> look back for the most recent day whose close failed
+    * current day CLOSED       -> most recent close-failed day (search the whole history)
+    * current day FAILED       -> that day
+    """
+    if not days:
+        return Decision(None, None, "No fiscal days were found in the Fiscal Day Entry table.", level="none")
+    cur = days[0]
+    failed = next((d for d in days if d.state == FAILED), None)
+    in_recent = failed is not None and days.index(failed) < recent_n
+
+    if cur.state == FAILED:
+        return Decision(cur, cur, f"Fiscal day {cur.day_no} (the latest) failed to close - scanning it.")
+    if cur.state in (OPEN, CLOSING):
+        head = f"Fiscal day {cur.day_no} is still {STATE_LABEL[cur.state].lower()}"
+        if failed:
+            where = "" if in_recent else " (older than the last %d days)" % recent_n
+            return Decision(failed, cur, f"{head}. The last close-failed day is {failed.day_no}{where} - scanning it.",
+                            found_in_recent=in_recent)
+        return Decision(None, cur, f"{head}, and no close-failed day exists in the history searched.", level="none")
+    # CLOSED / UNKNOWN
+    if failed:
+        where = "" if in_recent else " (older than the last %d days)" % recent_n
+        return Decision(failed, cur, f"Latest day {cur.day_no} is {STATE_LABEL[cur.state].lower()}. "
+                        f"Most recent close-failed day is {failed.day_no}{where} - scanning it.",
+                        found_in_recent=in_recent)
+    unk = " Status values were not recognised - check Settings > Status mapping." if cur.state == UNKNOWN else ""
+    return Decision(None, cur, f"No close-failed day found in the history searched.{unk}", level="none")
+
+
+# --------------------------------------------------------------------------
+#  SQL access (read-only, never blocks the branch's POS)
+# --------------------------------------------------------------------------
+def q(ident: str) -> str:
+    return "[" + str(ident).replace("]", "]]") + "]"
+
+
+def pick_driver() -> str:
+    import pyodbc
+    have = pyodbc.drivers()
+    for pref in ("ODBC Driver 18 for SQL Server", "ODBC Driver 17 for SQL Server",
+                 "ODBC Driver 13 for SQL Server", "SQL Server Native Client 11.0", "SQL Server"):
+        if pref in have:
+            return pref
+    for d in have:
+        if "sql server" in d.lower():
+            return d
+    raise RuntimeError(
+        "No SQL Server ODBC driver found. Install 'ODBC Driver 18 for SQL Server' "
+        "(Windows: Microsoft download; Linux: msodbcsql18 from packages.microsoft.com).")
+
+
+class BranchError(Exception):
+    pass
+
+
+_COL_RULES = {
+    # key: ordered regexes, first column matching the earliest rule wins
+    "day_no": [r"^fiscal day no_?$", r"fiscal\s*day\s*no", r"^day\s*no", r"fiscal.*day.*(no|number|id)"],
+    "status": [r"^fiscal day status$", r"fiscal\s*day\s*status", r"day\s*status", r"status"],
+    "entry_no": [r"^entry no_?$", r"^entry\s*no", r"^line no_?$"],
+    "recon": [r"^reconciliation mode$", r"reconcil\w*\s*mode", r"^recon\w*\s*mode",
+              r"^reconciliation$", r"reconcil\w*", r"auto\w*\s*close", r"close\w*\s*mode"],
+}
+
+
+def _first(cols, patterns, exclude=()):
+    for pat in patterns:
+        for c in cols:
+            if c in exclude:
+                continue
+            if re.search(pat, c, re.I):
+                return c
+    return None
+
+
+def map_columns(cols: list[str], overrides: Optional[dict] = None) -> dict:
+    """Work out which physical columns hold day no, status, entry no, reconciliation mode and open/close times."""
+    overrides = overrides or {}
+    by_lower = {c.lower(): c for c in cols}
+    m = {}
+    for key in ("day_no", "status", "entry_no", "recon"):
+        ov = overrides.get(key)
+        m[key] = by_lower.get(str(ov).lower()) if ov else None
+        if not m[key]:
+            m[key] = _first(cols, _COL_RULES[key], exclude={v for v in m.values() if v})
+    used = {v for v in m.values() if v}
+    for which, kw in (("opened", "open"), ("closed", "clos")):
+        ov = overrides.get(which)
+        if ov and ov.lower() in by_lower:
+            m[which] = [by_lower[ov.lower()]]
+            continue
+        cand = [c for c in cols if re.search(kw, c, re.I) and c not in used and not re.search(r"status|no_?$", c, re.I)]
+        dates = [c for c in cand if re.search("date", c, re.I)]
+        times = [c for c in cand if re.search("time", c, re.I) and c not in dates]
+        other = [c for c in cand if c not in dates and c not in times]
+        m[which] = (dates[:1] + times[:1]) or other[:1]
+        if not m[which]:
+            m[which] = []
+    return m
+
+
+def _as_dt(v) -> Optional[dt.datetime]:
+    if isinstance(v, dt.datetime):
+        return v if v.year > 1900 else None
+    if isinstance(v, dt.date):
+        return dt.datetime(v.year, v.month, v.day) if v.year > 1900 else None
+    return None
+
+
+def _combine(values: list) -> Optional[dt.datetime]:
+    """[date] | [datetime] | [date, time]  ->  datetime (NAV stores times as 1754-01-01 hh:mm)."""
+    if not values:
+        return None
+    first = _as_dt(values[0])
+    if len(values) > 1:
+        t = values[1]
+        tt = t.time() if isinstance(t, dt.datetime) else (t if isinstance(t, dt.time) else None)
+        if first and tt:
+            return dt.datetime.combine(first.date(), tt)
+        if first is None and tt is None:
+            return None
+    return first
+
+
+def _clean_err(err: Exception, secrets: tuple) -> str:
+    s = str(err)
+    for sec in secrets:
+        if sec:
+            s = s.replace(sec, "********")
+    return s
+
+
+class BranchSession:
+    """One branch. Connect lazily, resolve the right fiscal table, read days & invoice counts."""
+
+    def __init__(self, name: str, cfg: dict, settings: Settings, log: Callable[[str, str], None] = lambda m, t="info": None):
+        self.name, self.cfg, self.settings, self.log = name, dict(cfg), settings, log
+        self.conn = None
+        self.fiscal_table = cfg["fiscal_table"]
+        self.posted_table = cfg["posted_table"]
+        self.db = cfg["db"]
+        self.cols: dict = {}
+        self.col_names: list[str] = []
+        self.unmapped_raw: set[str] = set()
+
+    # -- connection -------------------------------------------------------
+    def _conn_str(self, db: str) -> str:
+        drv = pick_driver()
+        pwd = str(self.settings["sql_password"]).replace("}", "}}")
+        s = (f"DRIVER={{{drv}}};SERVER={self.cfg['ip']};DATABASE={db};"
+             f"UID={self.settings['sql_user']};PWD={{{pwd}}};")
+        if "ODBC Driver" in drv:
+            s += "Encrypt=no;TrustServerCertificate=yes;"
+        return s
+
+    def connect(self):
+        import pyodbc
+        if self.conn is not None:
+            return self.conn
+        last = None
+        for db in [self.cfg["db"]] + list(self.cfg.get("db_alts", [])):
+            try:
+                c = pyodbc.connect(self._conn_str(db), timeout=15, autocommit=True)
+                c.timeout = int(self.settings["query_timeout"])
+                cur = c.cursor()
+                # never take or wait on locks in the branch's live POS database
+                cur.execute("SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED; SET LOCK_TIMEOUT 5000;")
+                self.conn, self.db = c, db
+                if db != self.cfg["db"]:
+                    self.log(f"Database '{self.cfg['db']}' not found - using '{db}'.", "warn")
+                return c
+            except Exception as e:  # noqa: BLE001
+                last = e
+        raise BranchError(self.safe(last))
+
+    def safe(self, err) -> str:
+        args = getattr(err, "args", ())
+        base = args[1] if len(args) == 2 and isinstance(args[1], str) else err   # pyodbc: (sqlstate, message)
+        s = _clean_err(base, (self.settings["sql_password"],))
+        return s.replace(self.cfg["ip"], "[server]")
+
+    def close(self):
+        try:
+            if self.conn:
+                self.conn.close()
+        finally:
+            self.conn = None
+
+    # -- fiscal table -----------------------------------------------------
+    def _columns_of(self, table: str) -> list[str]:
+        cur = self.connect().cursor()
+        cur.execute("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = ? ORDER BY ORDINAL_POSITION", table)
+        return [r[0] for r in cur.fetchall()]
+
+    def resolve_fiscal_table(self) -> str:
+        """Configured name -> alternates -> any '*$Fiscal Day Entry' table in the DB."""
+        tried = [self.fiscal_table] + list(self.cfg.get("fiscal_table_alts", []))
+        for t in tried:
+            cols = self._columns_of(t)
+            if cols:
+                if t != self.fiscal_table:
+                    self.log(f"Fiscal table resolved to alternate name '{t}'.", "warn")
+                self.fiscal_table, self.col_names = t, cols
+                return t
+        cur = self.connect().cursor()
+        cur.execute("SELECT name FROM sys.tables WHERE name LIKE '%$Fiscal Day Entry'")
+        found = [r[0] for r in cur.fetchall()]
+        if found:
+            stem = self.posted_table.split("$")[0].lower()
+            found.sort(key=lambda n: (n.split("$")[0].lower() != stem, n))
+            self.fiscal_table, self.col_names = found[0], self._columns_of(found[0])
+            self.log(f"Fiscal table auto-discovered: '{found[0]}'.", "warn")
+            return found[0]
+        raise BranchError(f"No '$Fiscal Day Entry' table found in database {self.db}.")
+
+    def prepare(self):
+        if not self.col_names:
+            self.resolve_fiscal_table()
+        self.cols = map_columns(self.col_names, self.settings.get("columns"))
+        if not self.cols.get("day_no") or not self.cols.get("status"):
+            raise BranchError("Could not find the Fiscal Day No / Fiscal Day Status columns. "
+                              "Columns present: " + ", ".join(self.col_names) +
+                              ".  Set them in Settings > Column overrides.")
+
+    # -- reads ------------------------------------------------------------
+    def fiscal_days(self, depth: Optional[int] = None) -> list[FiscalDay]:
+        """One FiscalDay per day, newest first, from the latest `depth` entry rows."""
+        self.prepare()
+        c = self.cols
+        depth = int(depth or self.settings["search_depth"])
+        wanted = ([c["day_no"], c["status"]] + ([c["entry_no"]] if c["entry_no"] else [])
+                  + ([c["recon"]] if c.get("recon") else []) + c["opened"] + c["closed"])
+        order = c["entry_no"] or c["day_no"]
+        sql = (f"SELECT TOP {depth} " + ", ".join(q(w) for w in wanted) +
+               f" FROM {q(self.fiscal_table)} WITH (NOLOCK) ORDER BY {q(order)} DESC")
+        cur = self.connect().cursor()
+        cur.execute(sql)
+        names = [d[0] for d in cur.description]
+        rows = [dict(zip(names, r)) for r in cur.fetchall()]
+        smap = self.settings.get("status_map") or {}
+        rmap = self.settings.get("recon_map") or {}
+
+        days: dict[str, FiscalDay] = {}
+        for r in rows:                                   # newest entry first
+            dn = str(r[c["day_no"]]).strip()
+            raw = r[c["status"]]
+            opened = _combine([r[x] for x in c["opened"]])
+            closed = _combine([r[x] for x in c["closed"]])
+            raw_recon = r[c["recon"]] if c.get("recon") else None
+            recon_txt = "" if raw_recon is None else str(raw_recon).strip()
+            recon = classify_recon(raw_recon, rmap)
+            d = days.get(dn)
+            if d is None:                                # newest entry decides the day's status
+                st = classify_status(raw, smap)
+                if st == UNKNOWN and raw is not None:
+                    self.unmapped_raw.add(str(raw).strip())
+                d = days[dn] = FiscalDay(dn, st, "" if raw is None else str(raw).strip(),
+                                         opened, closed,
+                                         int(r[c["entry_no"]]) if c["entry_no"] and r[c["entry_no"]] is not None else 0,
+                                         recon_mode=recon_txt, recon=recon)
+            else:                                        # older entries only back-fill missing values
+                d.opened = opened or d.opened
+                d.closed = d.closed or closed
+                if not d.recon_mode and recon_txt:
+                    d.recon_mode, d.recon = recon_txt, recon
+        out = list(days.values())
+        if out and all(d.seq for d in out):
+            out.sort(key=lambda d: (d.seq, d.entry_no), reverse=True)
+        return out
+
+    def invoice_counts(self, day_nos: list[str]) -> dict[str, tuple[int, int]]:
+        """{day_no: (documents, with_qr)} for the given days, one cheap grouped query."""
+        if not day_nos:
+            return {}
+        day = q("FDMS Fiscal Day No_")
+        qr = q("FDMS QR Code")
+        out: dict[str, tuple[int, int]] = {}
+        cur = self.connect().cursor()
+        for i in range(0, len(day_nos), 200):
+            chunk = [str(x) for x in day_nos[i:i + 200]]
+            ph = ",".join("?" * len(chunk))
+            cur.execute(
+                f"SELECT {day}, COUNT(*), SUM(CASE WHEN {qr} IS NOT NULL AND DATALENGTH({qr}) > 0 THEN 1 ELSE 0 END) "
+                f"FROM {q(self.posted_table)} WITH (NOLOCK) WHERE {day} IN ({ph}) GROUP BY {day}", *chunk)
+            for r in cur.fetchall():
+                out[str(r[0]).strip()] = (int(r[1] or 0), int(r[2] or 0))
+        return out
+
+    def qr_urls(self, day_no: str) -> list[str]:
+        cur = self.connect().cursor()
+        try:
+            cur.execute(
+                f"SELECT CAST({q('FDMS QR Code')} AS NVARCHAR(MAX)) FROM {q(self.posted_table)} WITH (NOLOCK) "
+                f"WHERE {q('FDMS Fiscal Day No_')} = ? AND {q('FDMS QR Code')} IS NOT NULL "
+                f"AND DATALENGTH({q('FDMS QR Code')}) > 0", str(day_no))
+            return [str(r[0]).strip() for r in cur.fetchall() if r[0] and str(r[0]).strip()]
+        except Exception:
+            try:
+                cur.execute(
+                    f"SELECT CAST({q('FDMS QR Code')} AS NVARCHAR(MAX)) FROM {q(self.posted_table)} WITH (NOLOCK) "
+                    f"WHERE {q('FDMS Fiscal Day No_')} = ? AND {q('FDMS QR Code')} IS NOT NULL "
+                    f"AND LEN({q('FDMS QR Code')}) > 0", str(day_no))
+                return [str(r[0]).strip() for r in cur.fetchall() if r[0] and str(r[0]).strip()]
+            except Exception:
+                return []
+
+    def check_zimra_export(self, day_no: str) -> dict:
+        cur = self.connect().cursor()
+        day = q("FDMS Fiscal Day No_")
+        exp = q("FDMS Exported to Zimra")
+        try:
+            cur.execute(
+                f"SELECT COUNT(*) AS total, "
+                f"SUM(CASE WHEN {exp} = 1 OR {exp} = '1' OR UPPER(CAST({exp} AS NVARCHAR(10))) = 'YES' OR UPPER(CAST({exp} AS NVARCHAR(10))) = 'TRUE' THEN 1 ELSE 0 END) AS exported, "
+                f"SUM(CASE WHEN {exp} IS NULL OR {exp} = 0 OR {exp} = '0' OR UPPER(CAST({exp} AS NVARCHAR(10))) = 'NO' OR UPPER(CAST({exp} AS NVARCHAR(10))) = 'FALSE' THEN 1 ELSE 0 END) AS not_exported "
+                f"FROM {q(self.posted_table)} WITH (NOLOCK) WHERE {day} = ?", str(day_no))
+            row = cur.fetchone()
+            if row:
+                total = int(row[0] or 0)
+                exported = int(row[1] or 0)
+                not_exported = int(row[2] or 0)
+                if not_exported > 0 and exported == 0:
+                    return {"ok": False, "total": total, "exported": 0, "not_exported": not_exported}
+                elif not_exported > exported and not_exported > 0:
+                    return {"ok": False, "total": total, "exported": exported, "not_exported": not_exported}
+                return {"ok": True, "total": total, "exported": exported, "not_exported": not_exported}
+        except Exception:
+            pass
+        return {"ok": True}
+
+    # -- one-shot: what the app does when a branch is picked ---------------
+    def probe(self, recent_n: Optional[int] = None) -> tuple[list[FiscalDay], Decision]:
+        recent_n = int(recent_n or self.settings["history_days"])
+        days = self.fiscal_days()
+        recent = days[:recent_n]
+        decision = decide_target(days, recent_n)
+        want = {d.day_no for d in recent}
+        if decision.target:
+            want.add(decision.target.day_no)
+        counts = self.invoice_counts(sorted(want))
+        for d in days:
+            if d.day_no in counts:
+                d.invoices, d.fiscalised = counts[d.day_no]
+        return days, decision
+
+
+# --------------------------------------------------------------------------
+#  ZIMRA receipt verification (behaviour carried over from v3.x)
+# --------------------------------------------------------------------------
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+
+def make_session(pool: int = 30):
+    import requests
+    s = requests.Session()
+    a = requests.adapters.HTTPAdapter(pool_connections=pool, pool_maxsize=pool)
+    s.mount("https://", a)
+    s.headers.update({"User-Agent": UA})
+    return s
+
+
+def normalise_url(raw: str) -> str:
+    u = str(raw).strip()
+    if not u.startswith("http"):
+        u = ("https://" + u) if u.startswith("fdms.zimra") else ("https://fdms.zimra.co.zw/" + u)
+    return u.replace("http://", "https://")
+
+
+def verify_receipt(session, raw_url: str, retries: int = 1) -> dict:
+    url = normalise_url(raw_url)
+    code = url.rstrip("/").split("/")[-1]
+    status, detail, doc_type, valid = "FAIL", "Invalid/Unverified", "INVOICE", False
+    for attempt in range(retries + 1):
+        try:
+            r = session.get(f"https://fdms.zimra.co.zw/Receipt/VerifyReceipt?code={code}", timeout=10, allow_redirects=True)
+            text = r.text
+            if "VALID" not in text.upper() and "INVOICE" not in text.upper():
+                text = session.get(url, timeout=10, allow_redirects=True).text
+            up = text.upper()
+            if "CREDIT NOTE" in up or "DEBIT NOTE" in up:
+                doc_type = "NOTE"
+            if "INVOICE IS VALID" in up or ("VALID" in up and "NOT VALID" not in up and "ERRORS" not in up):
+                status, detail, valid = "PASS", "Verified", True
+            elif "NOT FOUND" in up:
+                status, detail = "FAIL", "Not Found"
+            elif "NOT VALID" in up or "ERRORS" in up:
+                status, detail = "FAIL", _scrape_errors(text) or "Validation Error"
+            break
+        except Exception as ex:  # noqa: BLE001
+            status, detail = "ERROR", str(ex)[:200]
+            if attempt == retries:
+                break
+    return {"URL": url, "Status": status, "Detail": detail, "Type": doc_type, "Valid": valid}
+
+
+def _scrape_errors(html: str) -> str:
+    try:
+        h = re.sub(r"<script[^>]*>.*?</script>", "", html, flags=re.I | re.S)
+        h = re.sub(r"<style[^>]*>.*?</style>", "", h, flags=re.I | re.S)
+        lines = [ln.strip() for ln in re.sub(r"<[^>]+>", "\n", h).split("\n") if ln.strip()]
+        raw = "\n".join(lines)
+        up = raw.upper()
+        s = up.find("VALIDATION ERRORS")
+        if s == -1:
+            return ""
+        ends = [e for e in (up.find("REVIEW INVOICE", s), up.find("SUBMIT A COMPLAINT", s)) if e > s]
+        if ends:
+            return raw[s + len("VALIDATION ERRORS"):min(ends)].strip()
+        for i, ln in enumerate(lines):
+            if "VALIDATION ERRORS" in ln.upper() and i + 1 < len(lines):
+                return lines[i + 1].strip()
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
+# --------------------------------------------------------------------------
+#  Report
+# --------------------------------------------------------------------------
+def write_report(path: Path, branch: str, day_no: str, results: list[dict], meta: Optional[dict] = None) -> Path:
+    import xlsxwriter
+    path.parent.mkdir(parents=True, exist_ok=True)
+    wb = xlsxwriter.Workbook(str(path))
+    base = {"font_name": "Segoe UI", "font_size": 10}
+    hdr = wb.add_format({**base, "bold": True, "bg_color": "#1F2937", "font_color": "#FFFFFF", "border": 0})
+    url_f = wb.add_format({**base, "font_color": "#2F81F7", "underline": 1})
+    red = wb.add_format({**base, "font_color": "#C0392B", "text_wrap": True, "valign": "top"})
+    grn = wb.add_format({**base, "font_color": "#1E8449"})
+    amb = wb.add_format({**base, "font_color": "#B9770E", "text_wrap": True})
+    bold = wb.add_format({**base, "bold": True})
+    plain = wb.add_format(base)
+
+    inv = [r for r in results if r["Type"] == "INVOICE"]
+    bad = [r for r in inv if r["Status"] != "PASS"]
+    ok = [r for r in inv if r["Status"] == "PASS"]
+    notes = [r for r in results if r["Type"] == "NOTE"]
+
+    s = wb.add_worksheet("SUMMARY"); s.set_tab_color("#2F81F7"); s.set_column("A:A", 26); s.set_column("B:B", 48)
+    rows = [("Branch", branch), ("Fiscal day", day_no), ("Generated", dt.datetime.now().strftime("%Y-%m-%d %H:%M")),
+            ("Documents checked", len(results)), ("Invoices valid", len(ok)), ("Invoices INVALID", len(bad)),
+            ("Credit/Debit notes", len(notes)), ("App", f"{APP_NAME} {APP_VERSION}")]
+    for k, v in (meta or {}).items():
+        rows.append((k, v))
+    for i, (k, v) in enumerate(rows):
+        s.write(i, 0, k, bold); s.write(i, 1, v, plain)
+
+    def sheet(name, color, data, head2, fmt):
+        w = wb.add_worksheet(name); w.set_tab_color(color)
+        w.set_column("A:A", 70); w.set_column("B:B", 12); w.set_column("C:C", 80)
+        for c, h in enumerate(("URL", "Status", head2)):
+            w.write(0, c, h, hdr)
+        for i, r in enumerate(data, 1):
+            w.write_url(i, 0, r["URL"], url_f, r["URL"]); w.write(i, 1, r["Status"], fmt); w.write(i, 2, r["Detail"], fmt)
+        w.freeze_panes(1, 0)
+        if data:
+            w.autofilter(0, 0, len(data), 2)
+
+    sheet("INVALID_INVOICES", "#E54D4D", bad, "Specific error", red)
+    sheet("VALID_INVOICES", "#22A860", ok, "Detail", grn)
+    sheet("CREDIT_DEBIT_NOTES", "#F3A736", notes, "Note status / error", amb)
+    wb.close()
+    return path

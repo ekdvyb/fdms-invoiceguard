@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# PyInstaller / packaging output
+build/
+dist/
+*.deb
+*.rpm
+
+# Local runtime state and generated reports
+*.db
+*.sqlite3
+*.log
+reports/
+*.xlsx.tmp
+~$*.xlsx
+
+# Dashboard local secrets (never commit these)
+dashboard/config.php
+dashboard/collector/config.json
+**/config.local.php
+
+# Editor / OS noise
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

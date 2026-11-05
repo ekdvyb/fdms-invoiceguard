@@ -1,0 +1,24 @@
+name: build
+on: { push: { tags: ["v*"] }, workflow_dispatch: {} }
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: choco install innosetup -y --no-progress
+      - run: |
+          python -m pip install pyinstaller pyodbc xlsxwriter requests
+          python -m PyInstaller packaging/windows/FDMS_InvoiceGuard.spec --noconfirm
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\windows\installer.iss
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: dist/FDMS_InvoiceGuard_Setup_*.exe }
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y rpm
+      - run: bash packaging/linux/build_deb.sh && bash packaging/linux/build_rpm.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: linux, path: "dist/*.deb\ndist/*.rpm" }

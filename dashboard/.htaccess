@@ -1,0 +1,5 @@
+# Keep everything except the page, API and assets private (XAMPP Apache honours .htaccess under htdocs)
+<FilesMatch "\.(json|sql|py|log|bat|sh|ini|md|lock)$">
+  Require all denied
+</FilesMatch>
+Options -Indexes

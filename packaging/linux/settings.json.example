@@ -1,0 +1,5 @@
+{
+  "sql_user": "READ_ONLY_SQL_LOGIN",
+  "sql_password": "CHANGE_ME",
+  "workers": 25
+}
