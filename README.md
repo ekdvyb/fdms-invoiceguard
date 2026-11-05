@@ -18,7 +18,7 @@ Pre-built packages are published on the [Releases](../../releases/latest) page:
 | Debian / Ubuntu | `fdms-invoiceguard_4.1.0_all.deb` | `sudo apt install ./fdms-invoiceguard_4.1.0_all.deb` |
 | Fedora / RHEL / Rocky / Alma | `fdms-invoiceguard-4.1.0-*.noarch.rpm` | `sudo dnf install ./fdms-invoiceguard-4.1.0-*.noarch.rpm` |
 | XAMPP dashboard | `FDMS_Dashboard_xampp_4.1.0.zip` | Extract into `C:\xampp\htdocs\fdms` |
-| Source (no Python needed to run) | `FDMS_InvoiceGuard_v4.1.0_windows_source.zip` | Reference copy of the v4.1.0 sources |
+| Source | `FDMS_InvoiceGuard_v4.1.0_source.zip` | Complete v4.1.0 source tree |
 
 After installing on Linux, run `sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh` once to add the Microsoft ODBC Driver 18 for SQL Server.
 

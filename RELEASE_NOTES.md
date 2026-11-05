@@ -24,7 +24,7 @@ First tagged release of the unified **InvoiceGuard v4 + Fleet Dashboard**.
 | Debian / Ubuntu | `fdms-invoiceguard_4.1.0_all.deb` |
 | Fedora / RHEL / Rocky / Alma | `fdms-invoiceguard-4.1.0-3.noarch.rpm` |
 | XAMPP dashboard | `FDMS_Dashboard_xampp_4.1.0.zip` |
-| Windows source snapshot | `FDMS_InvoiceGuard_v4.1.0_windows_source.zip` |
+| Full source snapshot | `FDMS_InvoiceGuard_v4.1.0_source.zip` |
 
 ## Install
 
