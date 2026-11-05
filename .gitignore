@@ -30,3 +30,6 @@ Thumbs.db
 *.swp
 .idea/
 .vscode/
+
+# Built binaries
+*.exe
