@@ -33,6 +33,7 @@ STATE_COLOR = {OPEN: C_INFO, CLOSING: C_WARN, CLOSED: C_OK, FAILED: C_BAD, UNKNO
 RECON_COLOR = {RECON_AUTO: C_ACCENT, RECON_MANUAL: C_SUB, RECON_AUTO_FAILED: C_BAD, RECON_UNKNOWN: C_MUTED}
 TINT = {"ok": "#10243F", "warn": "#3A2A0B", "none": "#1C2230", "err": "#3B1416"}
 TINT_FG = {"ok": "#BBD7FF", "warn": "#FCD9A0", "none": C_SUB, "err": "#FFB4B4"}
+ZIMRA_CHECK_MS = 60_000          # refresh the live ZIMRA indicator every minute
 
 
 def fmt_dt(d):
@@ -84,10 +85,16 @@ class App:
         self.t0 = 0.0
         self.pause_acc = 0.0
         self.pause_at = 0.0
+        self.zimra = {"online": None, "detail": "not checked yet", "checked": 0.0}
+        self.zimra_checking = False
+        self.company_state: dict[str, bool] = {}
+        self.company_gen = 0
+        self.company_busy = False
 
         self._style()
         self._build()
         self.root.after(120, self._pump)
+        self.root.after(250, self.check_zimra)
         # Credentials prompted per branch selection
 
     # ── setup ────────────────────────────────────────────────────────────
@@ -189,6 +196,25 @@ class App:
         self.btn_refresh = self.btn(top, "↻  Re-check", self.refresh)
         self.btn_refresh.pack(side="right")
         self.btn_refresh.config(state="disabled")
+        self.btn_company = self.btn(top, "  Set branch OFFLINE  ", self.toggle_company_offline, "warn")
+        self.btn_company.pack(side="right", padx=(0, 10))
+        self.btn_company.config(state="disabled")
+        self.lbl_company = tk.Label(top, text="", font=self.F(9, True), bg=C_BG, fg=C_MUTED)
+        self.lbl_company.pack(side="right", padx=(0, 12))
+
+        # Live ZIMRA availability - red when the portal is down, with down-time.
+        zf = tk.Frame(main, bg=C_CARD, highlightbackground=C_BORDER, highlightthickness=1)
+        zf.pack(fill="x", padx=26, pady=(12, 0))
+        self.zframe = zf
+        self.zdot = tk.Label(zf, text="●", font=self.F(14, True), bg=C_CARD, fg=C_MUTED, width=2)
+        self.zdot.pack(side="left", padx=(12, 2), pady=7)
+        self.zlbl = tk.Label(zf, text="ZIMRA fdms.zimra.co.zw · checking…", font=self.F(9, True), bg=C_CARD,
+                             fg=C_SUB, anchor="w")
+        self.zlbl.pack(side="left", fill="x", expand=True, pady=7)
+        self.ztime = tk.Label(zf, text="", font=self.F(9), bg=C_CARD, fg=C_MUTED, anchor="e")
+        self.ztime.pack(side="left", padx=10)
+        self.btn_zimra = self.btn(zf, "↻  Check now", self.check_zimra)
+        self.btn_zimra.pack(side="right", padx=(6, 8), pady=5)
 
         self.banner = tk.Frame(main, bg=TINT["none"])
         self.banner.pack(fill="x", padx=26, pady=(14, 0))
@@ -315,6 +341,7 @@ class App:
             pass
         self.lbl_title.config(text=name)
         self._paint_branch_marks()
+        self._load_company_state(name)
         self.refresh()
 
     def _clear_creds(self):
@@ -509,12 +536,154 @@ class App:
         self.banner.config(bg=TINT[level])
         self.lbl_banner.config(text=text, bg=TINT[level], fg=TINT_FG[level])
 
+    # ── ZIMRA availability (live indicator) ──────────────────────────────
+    def _save_settings_quiet(self):
+        """Persist the down timestamp without ever writing the session credentials."""
+        creds = {k: self.settings.pop(k) for k in ("sql_user", "sql_password") if k in self.settings}
+        try:
+            self.settings.save()
+        except OSError:
+            pass
+        finally:
+            self.settings.update(creds)
+
+    def check_zimra(self):
+        if self.zimra_checking:
+            return
+        self.zimra_checking = True
+        if self.zimra["online"] is None:
+            self.log_w("Pinging fdms.zimra.co.zw for availability…", "info")
+        self.zlbl.config(text="ZIMRA fdms.zimra.co.zw · checking…", fg=C_SUB)
+        threading.Thread(target=self._zimra_thread, daemon=True).start()
+
+    def _zimra_thread(self):
+        try:
+            res = core.ping_zimra(timeout=8)
+        except Exception as e:  # noqa: BLE001
+            res = {"online": False, "detail": str(e)[:200], "checked": time.time()}
+        self.q.put(("zimra", res))
+
+    def _on_zimra(self, res):
+        self.zimra_checking = False
+        prev, now = self.zimra["online"], bool(res["online"])
+        down_since = float(self.settings.get("zimra_down_since") or 0)
+        checked = float(res["checked"] or time.time())
+        if now:
+            if down_since:
+                self.settings["zimra_down_since"] = 0.0
+                self._save_settings_quiet()
+            bg, edge, fg = C_CARD, C_BORDER, C_OK
+            text = "ZIMRA ONLINE · fdms.zimra.co.zw · ready to check invoices"
+            stamp = "checked " + time.strftime("%H:%M:%S", time.localtime(checked))
+            if prev is not True:
+                self.log_w("ZIMRA portal is ONLINE" + (" again" if prev is False else "")
+                           + " - invoice checking enabled.", "ok")
+        else:
+            if prev is not False or not down_since:
+                down_since = checked
+                self.settings["zimra_down_since"] = down_since
+                self._save_settings_quiet()
+            bg, edge, fg = TINT["err"], C_BAD, TINT_FG["err"]
+            text = f"ZIMRA OFFLINE · fdms.zimra.co.zw · {res['detail']}"
+            elapsed = max(0, int(time.time() - down_since))
+            dur = f"{elapsed // 3600}h {(elapsed % 3600) // 60}m" if elapsed >= 3600 else f"{elapsed // 60}m"
+            stamp = "down since " + time.strftime("%H:%M:%S", time.localtime(down_since)) + f" ({dur} ago)"
+            if prev is not False:
+                self.log_w(f"ZIMRA portal is OFFLINE ({res['detail']}). Invoice checking disabled.", "err")
+        self.zimra.update(online=now, detail=res["detail"], checked=checked)
+        self.zframe.config(bg=bg, highlightbackground=edge)
+        for w in (self.zdot, self.zlbl, self.ztime):
+            w.config(bg=bg)
+        self.zdot.config(fg=fg)
+        self.zlbl.config(text=text, fg=fg)
+        self.ztime.config(text=stamp, fg=fg)
+        self.root.after(ZIMRA_CHECK_MS, self.check_zimra)
+
+    # ── branch Company Information offline marker ────────────────────────
+    def _load_company_state(self, name):
+        self.company_gen += 1
+        gen = self.company_gen
+        self.company_state.pop(name, None)
+        self.company_busy = False
+        self.btn_company.config(state="disabled", text="  Reading status…  ")
+        self.lbl_company.config(text="Branch: …", fg=C_MUTED)
+        threading.Thread(target=self._company_thread, args=(gen, name, None), daemon=True).start()
+
+    def _company_thread(self, gen, name, new_value):
+        sess = BranchSession(name, self.branches[name], self.settings,
+                             lambda m, t="info": self.q.put(("log", (m, t))))
+        try:
+            value = sess.company_offline() if new_value is None else sess.set_company_offline(new_value)
+            self.q.put(("company", (gen, name, value, new_value is not None)))
+        except Exception as e:  # noqa: BLE001
+            msg = sess.safe(e) if not isinstance(e, BranchError) else str(e)
+            self.q.put(("company_err", (gen, name, msg)))
+        finally:
+            sess.close()
+
+    def _on_company(self, gen, name, offline, wrote):
+        if gen != self.company_gen:
+            return
+        offline = bool(offline)
+        self.company_state[name] = offline
+        self.company_busy = False
+        self.btn_company.config(state="normal", text="  Set branch ONLINE  " if offline else "  Set branch OFFLINE  ")
+        self.lbl_company.config(text="Branch: OFFLINE" if offline else "Branch: ONLINE",
+                                fg=C_BAD if offline else C_OK)
+        self.log_w(f"{name}: Company Information [offline] = {1 if offline else 0}"
+                   + (" (saved)" if wrote else ""), "warn" if offline else "ok")
+
+    def _on_company_err(self, gen, name, msg):
+        if gen != self.company_gen:
+            return
+        self.company_busy = False
+        self.company_state.pop(name, None)
+        self.btn_company.config(state="normal", text="  Retry branch status  ")
+        self.lbl_company.config(text="Branch: unknown", fg=C_MUTED)
+        self.log_w(f"{name}: Company Information: {msg[:300]}", "err")
+        messagebox.showerror("Company Information", f"Could not read/update {name}.\n\n{msg[:500]}", parent=self.root)
+
+    def toggle_company_offline(self):
+        if not self.branch or self.company_busy:
+            return
+        if not self.settings.get("sql_user") or self.settings.get("sql_password") == "":
+            if not self._prompt_credentials(self.branch):
+                return
+        current = self.company_state.get(self.branch)
+        if current is None:
+            self._load_company_state(self.branch)
+            return
+        new = not current
+        table = core.company_table_name(self.branches[self.branch])
+        label = "OFFLINE (offline = 1)" if new else "ONLINE (offline = 0)"
+        if not messagebox.askyesno("Change branch status",
+                                   f"Mark {self.branch} {label}?\n\n{table}", parent=self.root):
+            return
+        self.company_busy = True
+        self.company_gen += 1
+        gen = self.company_gen
+        self.btn_company.config(state="disabled", text="  Saving…  ")
+        threading.Thread(target=self._company_thread, args=(gen, self.branch, new), daemon=True).start()
+
     # ── scanning ─────────────────────────────────────────────────────────
     def report_dir(self):
         return self.settings["report_dir"] or str(core.default_report_dir())
 
     def start_scan(self):
         if self.running or not self.selected or not self.branch:
+            return
+        if self.zimra["online"] is False:
+            since = time.strftime("%H:%M:%S", time.localtime(float(self.settings.get("zimra_down_since") or 0)))
+            messagebox.showerror("ZIMRA offline",
+                f"ZIMRA seems to be offline (fdms.zimra.co.zw) since {since}.\n\n"
+                "Invoice checking is disabled. Check again later when the ZIMRA indicator says ONLINE.",
+                parent=self.root)
+            self.log_w("Scan cancelled: ZIMRA portal is offline.", "err")
+            return
+        if self.zimra["online"] is None:
+            self.check_zimra()
+            messagebox.showinfo("Checking ZIMRA",
+                "Still checking whether ZIMRA is online. Please try again in a moment.", parent=self.root)
             return
         if not self.settings.get("sql_user") or self.settings.get("sql_password") == "":
             if not self._prompt_credentials(self.branch):
@@ -668,6 +837,12 @@ class App:
                     self._on_probe(*p)
                 elif kind == "probe_err":
                     self._on_probe_err(*p)
+                elif kind == "zimra":
+                    self._on_zimra(p)
+                elif kind == "company":
+                    self._on_company(*p)
+                elif kind == "company_err":
+                    self._on_company_err(*p)
                 elif kind == "total":
                     self.prog.config(maximum=p)
                 elif kind == "scan_done":

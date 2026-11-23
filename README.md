@@ -48,12 +48,18 @@ Two entries differed between sources and are kept as fallbacks, and the app also
 
 Branch overrides: put a `branches.json` in the app's config folder (`%APPDATA%\FDMS_InvoiceGuard` or `~/.config/fdms-invoiceguard`) and it wins over the bundled one.
 
+## ZIMRA availability & branch offline flag
+
+On startup the desktop app pings `fdms.zimra.co.zw` and shows a live indicator under the title. If the portal is down the strip turns **red**, names the host and shows **when it went down** (remembered across restarts). Scanning a fiscal day is then blocked with a clear error until the indicator says **ONLINE**. Use *Check now* to retry, or it retries automatically every minute.
+
+Each branch also has a `$Company Information` table (`company_table` in `branches.json`; the Chipinge branches keep the `CHINGE` spelling from your config with the `CHIPINGE` name as fallback). Selecting a branch reads its `offline` column and shows *Branch: ONLINE/OFFLINE*. The **Set branch OFFLINE / Set branch ONLINE** button writes `1` / `0` to that column. That button needs `UPDATE` permission on this one column; everything else remains read-only. The company flag is a manual marker - only the live ZIMRA ping blocks invoice checking.
+
 ## Fiscal Day Status values
 The status text is recognised by meaning: anything containing *fail* = failed close, *initiat/closing/pending* = closing, *clos* = closed, *open* = open (this covers `FiscalDayCloseFailed`, `Close Day Failed`, etc.). If the column holds **numbers** (a NAV option field) the app asks you once what each number means and remembers it (Settings → status mapping, or `status_map` in the dashboard `config.php`).
 Columns are found by name (`Fiscal Day No_`, `Fiscal Day Status`, `Entry No_`, `...Open/Close Date/Time`). If your column names differ, set overrides under `columns` in settings.
 
 ## Safe on live branches
-Read-only SELECTs, `READ UNCOMMITTED` + `NOLOCK`, 5-second lock timeout, 30-second query timeout. The dashboard collector reads **4 branches at a time** (configurable) and does one grouped count query per branch. Use a **read-only SQL login**. Counts filter on `[FDMS Fiscal Day No_]`; if that column has no index on the larger branches, the first pull may be slower there.
+Read-only SELECTs, `READ UNCOMMITTED` + `NOLOCK`, 5-second lock timeout, 30-second query timeout (the only write is the optional Company Information `offline` toggle). The dashboard collector reads **4 branches at a time** (configurable) and does one grouped count query per branch. Use a **read-only SQL login**. Counts filter on `[FDMS Fiscal Day No_]`; if that column has no index on the larger branches, the first pull may be slower there.
 
 ## Install
 ### Windows

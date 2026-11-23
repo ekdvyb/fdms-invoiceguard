@@ -84,6 +84,7 @@ DEFAULT_SETTINGS = {
     "history_days": 5,        # fiscal days shown in the timeline
     "search_depth": 2000,     # fiscal-day-entry rows scanned when hunting for a failed day
     "auto_scan": False,       # start scanning immediately after the day is detected
+    "zimra_down_since": 0.0,  # epoch seconds of the last ZIMRA ONLINE -> OFFLINE transition
     "last_branch": "",
     "status_map": {},         # raw status value (str) -> OPEN|CLOSING|CLOSED|FAILED  (for numeric option fields)
     "recon_map": {},          # raw reconciliation mode -> AUTO|MANUAL|AUTO_FAILED  (for numeric option fields)
@@ -134,6 +135,13 @@ def load_branches(path: Optional[Path] = None) -> dict:
         except (OSError, ValueError):
             continue
     raise FileNotFoundError("branches.json not found")
+
+
+def company_table_name(cfg: dict) -> str:
+    """The branch's '$Company Information' table (config override, else fiscal prefix)."""
+    if cfg.get("company_table"):
+        return cfg["company_table"]
+    return cfg["fiscal_table"].rsplit("$", 1)[0] + "$Company Information"
 
 
 # --------------------------------------------------------------------------
@@ -288,6 +296,15 @@ def q(ident: str) -> str:
     return "[" + str(ident).replace("]", "]]") + "]"
 
 
+def offline_flag(value) -> bool:
+    """Interpret a value from the Company Information 'offline' column."""
+    if value is None:
+        return False
+    if isinstance(value, (int, float)):
+        return bool(value)
+    return str(value).strip().lower() in ("1", "true", "yes", "y", "offline")
+
+
 def pick_driver() -> str:
     import pyodbc
     have = pyodbc.drivers()
@@ -392,10 +409,12 @@ class BranchSession:
         self.conn = None
         self.fiscal_table = cfg["fiscal_table"]
         self.posted_table = cfg["posted_table"]
+        self.company_table = company_table_name(cfg)
         self.db = cfg["db"]
         self.cols: dict = {}
         self.col_names: list[str] = []
         self.unmapped_raw: set[str] = set()
+        self._offline_col: Optional[str] = None
 
     # -- connection -------------------------------------------------------
     def _conn_str(self, db: str) -> str:
@@ -582,6 +601,42 @@ class BranchSession:
             pass
         return {"ok": True}
 
+    # -- company information: manual offline marker -----------------------
+    def _offline_column(self) -> str:
+        if self._offline_col:
+            return self._offline_col
+        cols = []
+        for table in [self.company_table] + list(self.cfg.get("company_table_alts", [])):
+            cols = self._columns_of(table)
+            if cols:
+                if table != self.company_table:
+                    self.log(f"Company Information table resolved to alternate name '{table}'.", "warn")
+                    self.company_table = table
+                break
+        if not cols:
+            raise BranchError(f"Company Information table '{self.company_table}' was not found in database {self.db}.")
+        matches = [c for c in cols if c.strip().lower() == "offline"] or [c for c in cols if "offline" in c.lower()]
+        if not matches:
+            raise BranchError(f"Column 'offline' not found in '{self.company_table}'. "
+                              "Columns present: " + ", ".join(cols))
+        self._offline_col = matches[0]
+        return self._offline_col
+
+    def company_offline(self) -> bool:
+        """True when the branch's Company Information table marks it offline (1)."""
+        col = self._offline_column()
+        cur = self.connect().cursor()
+        cur.execute(f"SELECT TOP 1 {q(col)} FROM {q(self.company_table)} WITH (NOLOCK)")
+        row = cur.fetchone()
+        return offline_flag(row[0]) if row else False
+
+    def set_company_offline(self, offline: bool) -> bool:
+        """Write 1 (offline) or 0 (online) to the offline column. Needs UPDATE permission."""
+        col = self._offline_column()
+        cur = self.connect().cursor()
+        cur.execute(f"UPDATE {q(self.company_table)} SET {q(col)} = ?", 1 if offline else 0)
+        return bool(offline)
+
     # -- one-shot: what the app does when a branch is picked ---------------
     def probe(self, recent_n: Optional[int] = None) -> tuple[list[FiscalDay], Decision]:
         recent_n = int(recent_n or self.settings["history_days"])
@@ -602,6 +657,8 @@ class BranchSession:
 #  ZIMRA receipt verification (behaviour carried over from v3.x)
 # --------------------------------------------------------------------------
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+ZIMRA_HOST = "fdms.zimra.co.zw"
+ZIMRA_PING_URL = f"https://{ZIMRA_HOST}/Receipt/VerifyReceipt?code=__fdms_ping__"
 
 
 def make_session(pool: int = 30):
@@ -618,6 +675,32 @@ def normalise_url(raw: str) -> str:
     if not u.startswith("http"):
         u = ("https://" + u) if u.startswith("fdms.zimra") else ("https://fdms.zimra.co.zw/" + u)
     return u.replace("http://", "https://")
+
+
+def ping_zimra(session=None, timeout: float = 8.0) -> dict:
+    """Is the public ZIMRA verification portal answering?
+
+    Any HTTP response below 500 is 'online' - an unknown ping code returns a
+    normal 200 page, which still proves the portal is up.  Returns
+    {"online": bool, "detail": str, "checked": epoch seconds}.
+    """
+    checked = dt.datetime.now().timestamp()
+    own = session is None
+    s = session or make_session(2)
+    try:
+        r = s.get(ZIMRA_PING_URL, timeout=timeout, allow_redirects=True)
+        code = int(getattr(r, "status_code", 0) or 0)
+        if code >= 500:
+            return {"online": False, "detail": f"HTTP {code} from {ZIMRA_HOST}", "checked": checked}
+        return {"online": True, "detail": f"HTTP {code or 200} from {ZIMRA_HOST}", "checked": checked}
+    except Exception as ex:  # noqa: BLE001
+        return {"online": False, "detail": str(ex)[:200] or type(ex).__name__, "checked": checked}
+    finally:
+        if own:
+            try:
+                s.close()
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def verify_receipt(session, raw_url: str, retries: int = 1) -> dict:

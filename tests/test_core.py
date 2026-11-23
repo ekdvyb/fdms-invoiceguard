@@ -21,6 +21,13 @@ class FakeCursor:
             self.rows = [(d, n, n - 1) for d, n in self.db.counts.items() if d in params]
         elif "CAST(" in s and "NVARCHAR(MAX)" in s:
             self.rows = [(u,) for u in self.db.urls.get(params[0], [])]
+        elif s.startswith("UPDATE "):
+            t = next(t for t in self.db.tables if f"[{t}]" in s)
+            col = s.split("SET [", 1)[1].split("]", 1)[0]
+            for r in self.db.tables[t]["rows"]:
+                r[col] = params[0]
+            self.db.updates.append((s, params))
+            self.rows = []
         elif s.startswith("SELECT TOP"):
             t = next(t for t in self.db.tables if f"[{t}]" in s)
             cols = [c.strip("[] ") for c in s.split(" FROM ")[0].split("TOP ")[1].split(" ", 1)[1].split(",")]
@@ -28,6 +35,7 @@ class FakeCursor:
             self.rows = [tuple(r[c] for c in cols) for r in self.db.tables[t]["rows"]]
         else: raise AssertionError("unexpected sql: " + s)
     def fetchall(self): return self.rows
+    def fetchone(self): return self.rows[0] if self.rows else None
 
 class FakeConn:
     def __init__(self, db): self.db, self.timeout = db, 0
@@ -36,7 +44,7 @@ class FakeConn:
 
 class FakeDB:
     def __init__(self, tables, counts=None, urls=None):
-        self.tables, self.counts, self.urls, self.log = tables, counts or {}, urls or {}, []
+        self.tables, self.counts, self.urls, self.log, self.updates = tables, counts or {}, urls or {}, [], []
 
 def install(db):
     import pyodbc
@@ -62,6 +70,14 @@ def sess(db, settings=None):
     install(db)
     st = Settings(Path("/nonexistent/settings.json")); st.update(sql_user="u", sql_password="p@ss}", **(settings or {}))
     return BranchSession("X", CFG, st)
+
+class FakeResp:
+    def __init__(self, code): self.status_code = code
+
+class FakePingSession:
+    def __init__(self, code=200): self.code, self.urls = code, []
+    def get(self, url, **kw): self.urls.append(url); return FakeResp(self.code)
+    def close(self): pass
 
 class T(unittest.TestCase):
     def test_classify(self):
@@ -153,9 +169,50 @@ class T(unittest.TestCase):
         self.assertEqual(wb.sheetnames, ["SUMMARY", "INVALID_INVOICES", "VALID_INVOICES", "CREDIT_DEBIT_NOTES"])
         self.assertEqual(wb["INVALID_INVOICES"]["C2"].value, "Bad VAT")
 
+    def test_company_offline_toggle(self):
+        table = "X$Company Information"
+        db = FakeDB({table: {"cols": ["Name", "offline"], "rows": [{"Name": "X", "offline": 0}]}})
+        s = sess(db)
+        self.assertEqual(s.company_table, table)
+        self.assertEqual(company_table_name({"fiscal_table": "Y$Fiscal Day Entry"}), "Y$Company Information")
+        self.assertFalse(s.company_offline())
+        s.set_company_offline(True)
+        self.assertTrue(s.company_offline())
+        self.assertTrue(any("SET [offline] = ?" in x[0] and x[1] == (1,) for x in db.updates))
+        s.set_company_offline(False)
+        self.assertFalse(s.company_offline())
+        self.assertTrue(any(x[1] == (0,) for x in db.updates))
+        with self.assertRaises(BranchError) as e:
+            sess(FakeDB(text_table([(1, "x")]))).company_offline()
+        self.assertIn("not found", str(e.exception))
+
+    def test_company_table_alternate(self):
+        cfg = {**CFG, "company_table": "X$Company Information",
+               "company_table_alts": ["Y$Company Information"]}
+        db = FakeDB({"Y$Company Information": {"cols": ["offline"], "rows": [{"offline": 1}]}})
+        install(db)
+        st = Settings(Path("/nonexistent/settings.json")); st.update(sql_user="u", sql_password="p")
+        s = BranchSession("X", cfg, st)
+        self.assertTrue(s.company_offline())
+        self.assertEqual(s.company_table, "Y$Company Information")
+
+    def test_ping_zimra(self):
+        s = FakePingSession(200)
+        r = core.ping_zimra(s, timeout=1)
+        self.assertTrue(r["online"]); self.assertIn("fdms.zimra.co.zw", s.urls[0])
+        self.assertFalse(core.ping_zimra(FakePingSession(503), timeout=1)["online"])
+        class Bad:
+            def get(self, *a, **k): raise OSError("no network")
+        self.assertFalse(core.ping_zimra(Bad(), timeout=1)["online"])
+
     def test_branches_file(self):
         b = core.load_branches(Path(__file__).resolve().parents[1] / "app" / "branches.json")
-        self.assertEqual(len(b), 29); self.assertTrue(all(v["fiscal_table"].endswith("$Fiscal Day Entry") and v["ip"] for v in b.values()))
+        self.assertEqual(len(b), 29)
+        for v in b.values():
+            self.assertTrue(v["fiscal_table"].endswith("$Fiscal Day Entry") and v["ip"])
+            self.assertTrue(v["company_table"].endswith("$Company Information"))
+            derived = v["fiscal_table"].rsplit("$", 1)[0] + "$Company Information"
+            self.assertIn(derived, [v["company_table"]] + v.get("company_table_alts", []))
 
 
 class TestSync(unittest.TestCase):

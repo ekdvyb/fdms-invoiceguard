@@ -31,7 +31,17 @@ for name in sorted(cfg):
     t = txt_tables.get(name)
     if t and t != fiscal:
         alts.append(t); notes.append(f"{name}: fiscal table differs  py-derived='{fiscal}'  txt='{t}'")
-    entry = {"db": c["db"], "ip": c["ip"], "posted_table": c["table"], "fiscal_table": fiscal}
+    # BRANCH_CONFIGs on company information table.txt: two branches spell the company
+    # prefix CHINGE there, while their fiscal table uses CHIPINGE.  Keep both names.
+    company_override = {
+        "Chipinge Hardware": "N RICHARDS CHINGE HW - 2019$Company Information",
+        "Chipinge Wholesale": "N RICHARDS CHINGE WS - 2024$Company Information",
+    }
+    company = company_override.get(name, fiscal.rsplit("$", 1)[0] + "$Company Information")
+    entry = {"db": c["db"], "ip": c["ip"], "posted_table": c["table"], "fiscal_table": fiscal,
+             "company_table": company}
+    if name in company_override:
+        entry["company_table_alts"] = [fiscal.rsplit("$", 1)[0] + "$Company Information"]
     if alts: entry["fiscal_table_alts"] = alts
     if name in txt_db and txt_db[name] != c["db"]:
         entry["db_alts"] = [txt_db[name]]; notes.append(f"{name}: db differs py='{c['db']}' txt='{txt_db[name]}'")

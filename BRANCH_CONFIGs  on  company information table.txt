@@ -1,0 +1,30 @@
+BRANCH_CONFIG = {
+    "Marondera": {Norich Sales Marondera - 2024$Company Information,
+    "Rusape":  "NORICH SALES RUSAPE - 2019$Company Information"
+    "Chinhoyi": {"db": "Chinhoyi-2019", "table": "NORICH SALES CHINHOYI - 2019$Company Information", "":
+    "Karoi": {"db": "Karoi", "table": "Norich Sales - Karoi$Company Information", "":
+    "Bulawayo": {"db": "BYO-2019", "table": "NORICH SALES BULAWAYO - 2019$Company Information", "":
+    "Bindura": {"db": "BINDURA-2019", "table": "NORICH SALES BINDURA - 2019$Company Information", "":
+    "Graniteside": {"db": "GSIDE-2019", "table": "N RICHARDS GRANITESIDE - 2019$Company Information",
+    "Chivhu": {"db": "CHIVHU-2019", "table": "BALMAIN STORES CHIVHU - 2019$Company Information", "":
+    "Kwekwe": {"db": "KWEKWEWS", "table": "BALMAIN STORES - KWEKWE W_SALE$Company Information", "":
+    "Gokwe": {"db": "Gokwe-2019", "table": "BALMAIN STORES GOKWE - 2019$Company Information", "":
+    "Gweru": {"db": "GWERU-2019", "table": "BALMAIN STORES GWERU - 2019$Company Information", "":
+    "Kadoma": {"db": "Kadoma-2019", "table": "N RICHARDS KADOMA - 2019$Company Information", "":
+    "Masvingo HW": {"db": "MSVHW-2019", "table": "N Richards Masvingo HW - 2019$Company Information", "":
+    "BeitBridge": {"db": "BBG-2024", "table": "N RICHARDS BEITBRIDGE - 2024$Company Information", "":
+    "Bradburn": {"db": "BB-2019", "table": "N RICHARDS - BRADBURN 2021$Company Information", "":
+    "Checheche": {"db": "Checheche-2024", "table": "N RICHARDS CHECHECHE WS - 2024$Company Information", "":
+    "Chinge Hardware": {"db": "CHPHW", "table": "N RICHARDS CHINGE HW - 2019$Company Information", "":
+    "Chinge Wholesale": {"db": "CHWS-2024", "table": "N RICHARDS CHINGE WS - 2024$Company Information",
+    "Chiredzi Wholesale": {"db": "CZIWS-2024", "table": "N RICHARDS CHIREDZI WS - 2024$Company Information",
+    "Chiredzi Cash & Carry": {"db": "CZICC-2024", "table": "N RICHARDS CZI CASH & CARRY-24$Company Information",
+    "Chiredzi Hardware": {"db": "CHZHW", "table": "N RICHARDS CHIREDZI HARDWARE$Company Information",
+    "Chivi": {"db": "Chivi-2019", "table": "N RICHARDS CHIVI - 2019$Company Information", "":
+    "Hurudza": {"db": "MSV-HURUDZA", "table": "N Richards Msv Hurudza Centre$Company Information",
+    "Jerera": {"db": "JERERA-2024", "table": "N RICHARDS JERERA - 2024$Company Information", "":
+    "Mpandawana": {"db": "Mpan-2024", "table": "N RICHARDS MUPANDAWANA- 2024$Company Information",
+    "Masvingo Cash and Carry": {"db": "CC-2024", "table": "N RICHARDS CASH & CARRY - 2024$Company Information",
+    "Masvingo Wholesale": {"db": "WS-2024", "table": "N RICHARDS MASVINGO WS - 2024$Company Information"
+    "Nyika": {"db": "NYIKA-2024", "table": "N RICHARDS NYIKA WS - 2024$Company Information", "":
+    "Zvishavane": {"db": "ZVISH-2019", "table": "TN Richards Zvishavane - 2019$Company Information",
