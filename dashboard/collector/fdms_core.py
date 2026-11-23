@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 APP_NAME = "FDMS InvoiceGuard"
-APP_VERSION = "v4.1.0"
+APP_VERSION = "v4.2.0"
 DEVELOPER = "ZEROBUG INC"
 SLUG = "fdms-invoiceguard"
 

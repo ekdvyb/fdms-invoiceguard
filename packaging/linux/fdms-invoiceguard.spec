@@ -1,5 +1,5 @@
 Name:           fdms-invoiceguard
-Version:        %{?ver}%{!?ver:4.1.0}
+Version:        %{?ver}%{!?ver:4.2.0}
 Release:        3%{?dist}
 Summary:        FDMS InvoiceGuard - fiscal day invoice validator
 License:        Proprietary
@@ -65,6 +65,12 @@ fi
 /usr/share/doc/fdms-invoiceguard
 
 %changelog
+* Mon Nov 23 2026 ZEROBUG INC <support@zerobug.invalid> - 4.2.0-1
+- Live ZIMRA availability indicator: red warning with down-time, invoice
+  checking blocked while fdms.zimra.co.zw is offline.
+- Per-branch $Company Information offline flag with an ONLINE/OFFLINE toggle
+  button (writes 1 / 0 to the offline column).
+
 * Wed Nov 04 2026 ZEROBUG INC <support@zerobug.invalid> - 4.1.0-3
 - Fix blank login dialog: grab_set() on an unmapped toplevel can raise
   "grab failed: window not viewable" on KWin/Wayland, aborting the dialog

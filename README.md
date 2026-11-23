@@ -14,11 +14,11 @@ Pre-built packages are published on the [Releases](../../releases/latest) page:
 
 | Platform | Asset | Install |
 |---|---|---|
-| Windows 10/11 (64-bit) | `FDMS_InvoiceGuard_Setup_4.1.0.exe` | Run the installer |
-| Debian / Ubuntu | `fdms-invoiceguard_4.1.0_all.deb` | `sudo apt install ./fdms-invoiceguard_4.1.0_all.deb` |
-| Fedora / RHEL / Rocky / Alma | `fdms-invoiceguard-4.1.0-*.noarch.rpm` | `sudo dnf install ./fdms-invoiceguard-4.1.0-*.noarch.rpm` |
-| XAMPP dashboard | `FDMS_Dashboard_xampp_4.1.0.zip` | Extract into `C:\xampp\htdocs\fdms` |
-| Source | `FDMS_InvoiceGuard_v4.1.0_source.zip` | Complete v4.1.0 source tree |
+| Windows 10/11 (64-bit) | `FDMS_InvoiceGuard_Setup_4.2.0.exe` | Run the installer |
+| Debian / Ubuntu | `fdms-invoiceguard_4.2.0_all.deb` | `sudo apt install ./fdms-invoiceguard_4.2.0_all.deb` |
+| Fedora / RHEL / Rocky / Alma | `fdms-invoiceguard-4.2.0-*.noarch.rpm` | `sudo dnf install ./fdms-invoiceguard-4.2.0-*.noarch.rpm` |
+| XAMPP dashboard | `FDMS_Dashboard_xampp_4.2.0.zip` | Extract into `C:\xampp\htdocs\fdms` |
+| Source | `FDMS_InvoiceGuard_v4.2.0_source.zip` | Complete v4.2.0 source tree |
 
 After installing on Linux, run `sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh` once to add the Microsoft ODBC Driver 18 for SQL Server.
 
@@ -63,17 +63,17 @@ Read-only SELECTs, `READ UNCOMMITTED` + `NOLOCK`, 5-second lock timeout, 30-seco
 
 ## Install
 ### Windows
-On a Windows PC with Python 3.10+ (64-bit): double-click `packaging\windows\build_windows.bat`. It produces `dist\FDMS_InvoiceGuard\FDMS_InvoiceGuard.exe` and, if Inno Setup 6 is installed, `dist\FDMS_InvoiceGuard_Setup_4.1.0.exe`. No pandas any more, so the build is much smaller. Windows' built-in "SQL Server" ODBC driver is enough.
+On a Windows PC with Python 3.10+ (64-bit): double-click `packaging\windows\build_windows.bat`. It produces `dist\FDMS_InvoiceGuard\FDMS_InvoiceGuard.exe` and, if Inno Setup 6 is installed, `dist\FDMS_InvoiceGuard_Setup_4.2.0.exe`. No pandas any more, so the build is much smaller. Windows' built-in "SQL Server" ODBC driver is enough.
 
 ### Debian / Ubuntu
 ```
-sudo apt install ./fdms-invoiceguard_4.1.0_all.deb
+sudo apt install ./fdms-invoiceguard_4.2.0_all.deb
 sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh   # Microsoft ODBC Driver 18 (needed on Linux)
 fdms-invoiceguard                                              # or the menu entry
 ```
 ### Fedora / RHEL / Rocky / Alma
 ```
-sudo dnf install ./fdms-invoiceguard-4.1.0-1*.noarch.rpm
+sudo dnf install ./fdms-invoiceguard-4.2.0-1*.noarch.rpm
 sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh
 ```
 (RHEL-family needs EPEL for `python3-pyodbc`.) First start asks for the SQL login once; after that you only pick a branch. For rollout, put `sql_user`/`sql_password` in `/etc/fdms-invoiceguard/settings.json` (see the `.example`) or `C:\ProgramData\FDMS_InvoiceGuard\settings.json`.
