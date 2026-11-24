@@ -25,6 +25,14 @@ ws = openpyxl.load_workbook(A/"25972fb8-Updated_NRG_Group_IP_Addresses.xlsx").ac
 xl = {r[0].strip().lower().replace("&","and"): r[1].strip() for r in ws.iter_rows(min_row=2, values_only=True) if r[0]}
 xl_alias = {"beitbridge":"beitbridge","masvingo hw":"masvingo hardware"}
 
+# Verified table-name prefixes (user correction, 2026-11-24). The old spellings
+# are kept only as fallbacks in case a database still uses them.
+verified_prefixes = {
+    "Zvishavane": ("N Richards Zvishavane - 2019", "TN Richards Zvishavane - 2019"),
+    "Chipinge Hardware": ("N RICHARDS CHIPINGE HW - 2019", "N RICHARDS CHINGE HW - 2019"),
+    "Chipinge Wholesale": ("N RICHARDS CHIPINGE WS - 2024", "N RICHARDS CHINGE WS - 2024"),
+}
+
 out, notes = {}, []
 for name in sorted(cfg):
     c = cfg[name]
@@ -34,25 +42,25 @@ for name in sorted(cfg):
     t = txt_tables.get(name)
     if t and t != fiscal:
         alts.append(t); notes.append(f"{name}: fiscal table differs  py-derived='{fiscal}'  txt='{t}'")
-    # Your corrected config files use CHINGE in the table names for both
-    # Chipinge branches. Make that spelling primary; keep CHIPINGE as a fallback.
-    if name in ("Chipinge Hardware", "Chipinge Wholesale") and t:
-        old_prefix = fiscal.rsplit("$", 1)[0]
-        new_prefix = t.rsplit("$", 1)[0]
-        if new_prefix != old_prefix:
-            alts = [a for a in alts if a != t] + [fiscal]
-            fiscal = t
-            posted = new_prefix + "$Posted POS Document"
-            notes.append(f"{name}: using the CHINGE table spelling from the txt files")
-    company_override = {
-        "Chipinge Hardware": "N RICHARDS CHINGE HW - 2019$Company Information",
-        "Chipinge Wholesale": "N RICHARDS CHINGE WS - 2024$Company Information",
-    }
-    company = company_override.get(name, fiscal.rsplit("$", 1)[0] + "$Company Information")
+    company_alts = []
+    if name in verified_prefixes:
+        prefix, old_prefix = verified_prefixes[name]
+        py_fiscal_prefix = fiscal.rsplit("$", 1)[0]
+        alts = [a for a in alts if a != prefix + "$Fiscal Day Entry"]
+        alts += [old_prefix + "$Fiscal Day Entry", py_fiscal_prefix + "$Fiscal Day Entry"]
+        alts = list(dict.fromkeys(alts))
+        fiscal = prefix + "$Fiscal Day Entry"
+        posted = prefix + "$Posted POS Document"
+        company = prefix + "$Company Information"
+        company_alts = [old_prefix + "$Company Information",
+                        py_fiscal_prefix + "$Company Information"]
+        company_alts = list(dict.fromkeys(a for a in company_alts if a != company))
+        notes.append(f"{name}: using verified prefix '{prefix}'")
+    else:
+        company = fiscal.rsplit("$", 1)[0] + "$Company Information"
     entry = {"db": txt_db.get(name, c["db"]), "ip": c["ip"], "posted_table": posted, "fiscal_table": fiscal,
              "company_table": company}
-    if name in company_override:
-        entry["company_table_alts"] = [c["table"].rsplit("$", 1)[0] + "$Company Information"]
+    if company_alts: entry["company_table_alts"] = company_alts
     if alts: entry["fiscal_table_alts"] = alts
     if name in db_override_fallbacks and c["db"] != entry["db"]:
         entry["db_alts"] = [c["db"]]

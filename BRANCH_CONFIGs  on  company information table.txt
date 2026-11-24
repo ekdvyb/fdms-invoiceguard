@@ -15,8 +15,8 @@ BRANCH_CONFIG = {
     "BeitBridge": {"db": "BBG-2024", "table": "N RICHARDS BEITBRIDGE - 2024$Company Information", "":
     "Bradburn": {"db": "BB-2019", "table": "N RICHARDS - BRADBURN 2021$Company Information", "":
     "Checheche": {"db": "Checheche-2024", "table": "N RICHARDS CHECHECHE WS - 2024$Company Information", "":
-    "Chipinge Hardware": {"db": "CHPHW-2019", "table": "N RICHARDS CHINGE HW - 2019$Company Information", "":
-    "Chipinge Wholesale": {"db": "CHWS-2024", "table": "N RICHARDS CHINGE WS - 2024$Company Information",
+    "Chipinge Hardware": {"db": "CHPHW-2019", "table": "N RICHARDS CHIPINGE HW - 2019$Company Information", "":
+    "Chipinge Wholesale": {"db": "CHWS-2024", "table": "N RICHARDS CHIPINGE WS - 2024$Company Information",
     "Chiredzi Wholesale": {"db": "CZIWS-2024", "table": "N RICHARDS CHIREDZI WS - 2024$Company Information",
     "Chiredzi Cash & Carry": {"db": "CZICC-2024", "table": "N RICHARDS CZI CASH & CARRY-24$Company Information",
     "Chiredzi Hardware": {"db": "CHZHW", "table": "N RICHARDS CHIREDZI HARDWARE$Company Information",
@@ -27,4 +27,4 @@ BRANCH_CONFIG = {
     "Masvingo Cash and Carry": {"db": "CC-2024", "table": "N RICHARDS CASH & CARRY - 2024$Company Information",
     "Masvingo Wholesale": {"db": "WS-2024", "table": "N RICHARDS MASVINGO WS - 2024$Company Information"
     "Nyika": {"db": "NYIKA-2024", "table": "N RICHARDS NYIKA WS - 2024$Company Information", "":
-    "Zvishavane": {"db": "ZVISH-2019", "table": "TN Richards Zvishavane - 2019$Company Information", "alts": ["N Richards Zvishavane - 2019$Company Information"]},
+    "Zvishavane": {"db": "ZVISH-2019", "table": "N Richards Zvishavane - 2019$Company Information", "alts": ["TN Richards Zvishavane - 2019$Company Information"]},

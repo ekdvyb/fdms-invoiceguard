@@ -218,8 +218,10 @@ class T(unittest.TestCase):
         b = core.load_branches(Path(__file__).resolve().parents[1] / "app" / "branches.json")
         z = b["Zvishavane"]
         self.assertEqual(z["db"], "ZVISH-2019")
-        self.assertEqual(z["company_table"], "TN Richards Zvishavane - 2019$Company Information")
-        self.assertIn("N Richards Zvishavane - 2019$Company Information",
+        self.assertEqual(z["company_table"], "N Richards Zvishavane - 2019$Company Information")
+        self.assertEqual(z["posted_table"], "N Richards Zvishavane - 2019$Posted POS Document")
+        self.assertEqual(z["fiscal_table"], "N Richards Zvishavane - 2019$Fiscal Day Entry")
+        self.assertIn("TN Richards Zvishavane - 2019$Company Information",
                       z.get("company_table_alts", []))
 
     def test_branch_json_matches_company_config_txt(self):
@@ -247,10 +249,27 @@ class T(unittest.TestCase):
         self.assertEqual(w["db"], "CHWS-2024")
         self.assertIn("CHIPWS-2024", w.get("db_alts", []))
         for cfg in (h, w):
-            self.assertTrue(cfg["company_table"].startswith("N RICHARDS CHINGE "))
-            self.assertTrue(cfg["fiscal_table"].startswith("N RICHARDS CHINGE "))
-            self.assertTrue(cfg["posted_table"].startswith("N RICHARDS CHINGE "))
+            self.assertTrue(cfg["company_table"].startswith("N RICHARDS CHIPINGE "))
+            self.assertTrue(cfg["fiscal_table"].startswith("N RICHARDS CHIPINGE "))
+            self.assertTrue(cfg["posted_table"].startswith("N RICHARDS CHIPINGE "))
+            self.assertIn("CHINGE", " ".join(cfg.get("company_table_alts", [])
+                                             + cfg.get("fiscal_table_alts", [])))
         self.assertEqual(h["ip"], "10.10.58.2")
+
+    def test_verified_branch_table_names(self):
+        """Exact names confirmed with the user for the three corrected branches."""
+        b = core.load_branches(Path(__file__).resolve().parents[1] / "app" / "branches.json")
+        expected = {
+            "Zvishavane": ("N Richards Zvishavane - 2019", "N Richards Zvishavane - 2019"),
+            "Chipinge Hardware": ("N RICHARDS CHIPINGE HW - 2019", "N RICHARDS CHIPINGE HW - 2019"),
+            "Chipinge Wholesale": ("N RICHARDS CHIPINGE WS - 2024", "N RICHARDS CHIPINGE WS - 2024"),
+        }
+        for name, (posted_prefix, company_prefix) in expected.items():
+            cfg = b[name]
+            self.assertEqual(cfg["posted_table"], posted_prefix + "$Posted POS Document", name)
+            self.assertEqual(cfg["company_table"], company_prefix + "$Company Information", name)
+            self.assertEqual(cfg["fiscal_table"], posted_prefix + "$Fiscal Day Entry", name)
+        self.assertEqual(b["Chipinge Hardware"]["db"], "CHPHW-2019")
 
     def test_reason_does_not_claim_a_scan_is_running(self):
         """A selected day must not be described as 'scanning' - no scan was started."""

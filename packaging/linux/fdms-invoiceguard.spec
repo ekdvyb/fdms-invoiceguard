@@ -66,9 +66,9 @@ fi
 
 %changelog
 * Tue Nov 24 2026 ZEROBUG INC <support@zerobug.invalid> - 4.3-1
-- Rebuilt from the v4.2.0 codebase with the corrected branch configuration:
-  Zvishavane company table, Chipinge Hardware database CHPHW-2019 and the
-  CHINGE table spellings for both Chipinge branches.
+- Corrected republish: Zvishavane uses the N Richards Zvishavane - 2019 table
+  prefix, and both Chipinge branches use the confirmed CHIPINGE spelling.
+  Chipinge Hardware connects to CHPHW-2019; the old names are only fallbacks.
 - SQL authentication is requested on every branch switch again; no SQL login
   is cached or saved to disk.
 - RPM download filename no longer includes the "-1" release suffix.

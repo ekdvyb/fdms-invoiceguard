@@ -39,9 +39,9 @@ a failed day whose mode is auto is highlighted as **Auto · failed**.
 ## Branch data
 `app/branches.json` merges your three sources: 29 branches, IP, database, posted-documents table, fiscal-day-entry table. All 29 IPs agree between the old app and the spreadsheet. A few entries needed correcting and are kept as fallbacks, and the app also auto-discovers any `*$Fiscal Day Entry` table in the database if a name is wrong:
 
-* Chipinge Hardware: the database is `CHPHW-2019` as given in your corrected config; the old `CHPHW` name is only a fallback. Chipinge Wholesale uses `CHWS-2024`, with `CHIPWS-2024` only as a fallback.
-* Chipinge table names use the **CHINGE** spelling from your config (e.g. `N RICHARDS CHINGE HW - 2019$Fiscal Day Entry`). The old `CHIPINGE` spelling is kept only as a fallback. The branch names are **Chipinge Hardware** and **Chipinge Wholesale**.
-* Zvishavane: the canonical company table is `TN Richards Zvishavane - 2019$Company Information`, with `N Richards Zvishavane - 2019$Company Information` accepted as an alternate if the first name is not present.
+* Chipinge Hardware: the database is `CHPHW-2019`; the old `CHPHW` name is only a fallback. Chipinge Wholesale uses `CHWS-2024`, with `CHIPWS-2024` only as a fallback.
+* Chipinge table names use the confirmed **CHIPINGE** spelling (e.g. `N RICHARDS CHIPINGE HW - 2019$Posted POS Document`). The old `CHINGE` spelling is kept only as a fallback for fiscal/company tables. The branch names are **Chipinge Hardware** and **Chipinge Wholesale**.
+* Zvishavane: the canonical tables use `N Richards Zvishavane - 2019` (company, posted POS and fiscal-day entries). The `TN Richards Zvishavane - 2019` spelling is kept only as a fallback.
 
 Branch overrides: put a `branches.json` in the app's config folder (`%APPDATA%\FDMS_InvoiceGuard` or `~/.config/fdms-invoiceguard`) and it wins over the bundled one.
 
@@ -61,7 +61,7 @@ Error `4060` / `Cannot open database "..." requested by the login` is **not** a 
 
 On startup the desktop app pings `fdms.zimra.co.zw` and shows a live indicator under the title. If the portal is down the strip turns **red**, names the host and shows **when it went down** (remembered across restarts). Scanning a fiscal day is then blocked with a clear error until the indicator says **ONLINE**. Use *Check now* to retry, or it retries automatically every minute.
 
-Each branch also has a `$Company Information` table (`company_table` in `branches.json`; the Chipinge branches keep the `CHINGE` spelling from your config with the `CHIPINGE` name as fallback). Selecting a branch reads its `offline` column and shows *Branch: ONLINE/OFFLINE*. The **Set branch OFFLINE / Set branch ONLINE** button writes `1` / `0` to that column. That button needs `UPDATE` permission on this one column; everything else remains read-only. The company flag is a manual marker - only the live ZIMRA ping blocks invoice checking.
+Each branch also has a `$Company Information` table (`company_table` in `branches.json`; the Chipinge branches use the confirmed `CHIPINGE` spelling, with `CHINGE` kept as a fallback). Selecting a branch reads its `offline` column and shows *Branch: ONLINE/OFFLINE*. The **Set branch OFFLINE / Set branch ONLINE** button writes `1` / `0` to that column. That button needs `UPDATE` permission on this one column; everything else remains read-only. The company flag is a manual marker - only the live ZIMRA ping blocks invoice checking.
 
 ## Scan controls
 * **SCAN DAY** verifies the selected day. The banner always shows what is happening.

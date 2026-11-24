@@ -45,28 +45,28 @@
     "db": "CHPHW-2019",
     "db_alts": ["CHPHW"],
     "ip": "10.10.58.2",
-    "posted_table": "N RICHARDS CHINGE HW - 2019$Posted POS Document",
-    "fiscal_table": "N RICHARDS CHINGE HW - 2019$Fiscal Day Entry",
+    "posted_table": "N RICHARDS CHIPINGE HW - 2019$Posted POS Document",
+    "fiscal_table": "N RICHARDS CHIPINGE HW - 2019$Fiscal Day Entry",
     "fiscal_table_alts": [
-      "N RICHARDS CHIPINGE HW - 2019$Fiscal Day Entry"
+      "N RICHARDS CHINGE HW - 2019$Fiscal Day Entry"
     ],
-    "company_table": "N RICHARDS CHINGE HW - 2019$Company Information",
+    "company_table": "N RICHARDS CHIPINGE HW - 2019$Company Information",
     "company_table_alts": [
-      "N RICHARDS CHIPINGE HW - 2019$Company Information"
+      "N RICHARDS CHINGE HW - 2019$Company Information"
     ]
   },
   "Chipinge Wholesale": {
     "db": "CHWS-2024",
     "db_alts": ["CHIPWS-2024"],
     "ip": "10.10.101.2",
-    "posted_table": "N RICHARDS CHINGE WS - 2024$Posted POS Document",
-    "fiscal_table": "N RICHARDS CHINGE WS - 2024$Fiscal Day Entry",
+    "posted_table": "N RICHARDS CHIPINGE WS - 2024$Posted POS Document",
+    "fiscal_table": "N RICHARDS CHIPINGE WS - 2024$Fiscal Day Entry",
     "fiscal_table_alts": [
-      "N RICHARDS CHIPINGE WS - 2024$Fiscal Day Entry"
+      "N RICHARDS CHINGE WS - 2024$Fiscal Day Entry"
     ],
-    "company_table": "N RICHARDS CHINGE WS - 2024$Company Information",
+    "company_table": "N RICHARDS CHIPINGE WS - 2024$Company Information",
     "company_table_alts": [
-      "N RICHARDS CHIPINGE WS - 2024$Company Information"
+      "N RICHARDS CHINGE WS - 2024$Company Information"
     ]
   },
   "Chiredzi Cash & Carry": {
@@ -212,9 +212,10 @@
   "Zvishavane": {
     "db": "ZVISH-2019",
     "ip": "10.10.157.2",
-    "posted_table": "TN Richards Zvishavane - 2019$Posted POS Document",
-    "fiscal_table": "TN Richards Zvishavane - 2019$Fiscal Day Entry",
-    "company_table": "TN Richards Zvishavane - 2019$Company Information",
-    "company_table_alts": ["N Richards Zvishavane - 2019$Company Information"]
+    "posted_table": "N Richards Zvishavane - 2019$Posted POS Document",
+    "fiscal_table": "N Richards Zvishavane - 2019$Fiscal Day Entry",
+    "fiscal_table_alts": ["TN Richards Zvishavane - 2019$Fiscal Day Entry"],
+    "company_table": "N Richards Zvishavane - 2019$Company Information",
+    "company_table_alts": ["TN Richards Zvishavane - 2019$Company Information"]
   }
 }

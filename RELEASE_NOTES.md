@@ -1,13 +1,15 @@
 # FDMS InvoiceGuard v4.3
 
-Rebuilt from the v4.2.0 codebase that was working, with the configuration taken from your corrected `BRANCH_CONFIGs on ... .txt` files and the outstanding fixes applied.
+**Corrected republish:** the first v4.3 build used the wrong table prefixes for Zvishavane and both Chipinge branches. This replacement keeps the version number 4.3 and ships the verified table names below. The previous release and its tag were removed.
+
+Rebuilt from the v4.2.0 codebase that was working, with the outstanding fixes applied and the branch table names corrected from your latest information.
 
 ## What changed
 
-### Configuration (from your txt files)
-- **Zvishavane** — company table `TN Richards Zvishavane - 2019$Company Information`, with `N Richards Zvishavane - 2019$Company Information` accepted as the alternate. Database `ZVISH-2019`.
-- **Chipinge Hardware** — database `CHPHW-2019`, branch name **Chipinge Hardware**, and all tables use the **CHINGE** spelling from your config: `N RICHARDS CHINGE HW - 2019$Fiscal Day Entry` and `N RICHARDS CHINGE HW - 2019$Company Information`. The old `CHPHW` database and `CHIPINGE` table spellings are kept only as fallbacks.
-- **Chipinge Wholesale** — database `CHWS-2024`, branch name **Chipinge Wholesale**, with the same **CHINGE** table spelling.
+### Configuration (verified table names)
+- **Zvishavane** — company table `N Richards Zvishavane - 2019$Company Information` and posted POS table `N Richards Zvishavane - 2019$Posted POS Document`. Fiscal-day entries use the same `N Richards Zvishavane - 2019` prefix. Database `ZVISH-2019`; the old `TN Richards ...` spelling is kept only as a fallback.
+- **Chipinge Hardware** — database `CHPHW-2019`, and all tables use the confirmed **CHIPINGE** spelling: `N RICHARDS CHIPINGE HW - 2019$Posted POS Document`, `N RICHARDS CHIPINGE HW - 2019$Fiscal Day Entry` and `N RICHARDS CHIPINGE HW - 2019$Company Information`. The old `CHPHW` database and `CHINGE` table spellings are kept only as fallbacks.
+- **Chipinge Wholesale** — database `CHWS-2024`, with the confirmed `N RICHARDS CHIPINGE WS - 2024` prefix for all three tables; `CHINGE` is kept only as a fallback.
 
 ### SQL authentication
 - **SQL authentication is requested on every branch switch**, as in v4.1. No SQL username or password is saved to disk, and there is no session-only cache and no "Forget login" setting.
