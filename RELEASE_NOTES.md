@@ -1,54 +1,58 @@
-# FDMS InvoiceGuard v4.2.0
+# FDMS InvoiceGuard v4.3
 
-Feature release on top of the unified **InvoiceGuard v4 + Fleet Dashboard**.
+Rebuilt from the v4.2.0 codebase that was working, with the configuration taken from your corrected `BRANCH_CONFIGs on ... .txt` files and the outstanding fixes applied.
 
-## Highlights
+## What changed
 
-- **ZIMRA availability indicator** — the app pings `fdms.zimra.co.zw` on startup
-  and every minute. When the portal is down the strip turns red, shows when it
-  went down (remembered across restarts), and scanning a fiscal day is blocked
-  with a clear message until it says ONLINE.
-- **Per-branch Company Information offline flag** — each branch config now has
-  its `$Company Information` table name. Selecting a branch shows its offline
-  state; the **Set branch OFFLINE / Set branch ONLINE** button writes `1` / `0`
-  to the `offline` column. This is a manual marker and needs UPDATE permission
-  on that one column; scanning itself stays read-only.
-- **29 branches pre-configured**, including the `CHINGE`/`CHIPINGE` name
-  variants for the Chipinge Company Information tables.
-- Everything from v4.1: branch-only workflow, automatic failed fiscal-day
-  detection, Reconciliation Mode, the XAMPP fleet dashboard, and Excel reports.
+### Configuration (from your txt files)
+- **Zvishavane** — company table `TN Richards Zvishavane - 2019$Company Information`, with `N Richards Zvishavane - 2019$Company Information` accepted as the alternate. Database `ZVISH-2019`.
+- **Chipinge Hardware** — database `CHPHW-2019`, branch name **Chipinge Hardware**, and all tables use the **CHINGE** spelling from your config: `N RICHARDS CHINGE HW - 2019$Fiscal Day Entry` and `N RICHARDS CHINGE HW - 2019$Company Information`. The old `CHPHW` database and `CHIPINGE` table spellings are kept only as fallbacks.
+- **Chipinge Wholesale** — database `CHWS-2024`, branch name **Chipinge Wholesale**, with the same **CHINGE** table spelling.
+
+### SQL authentication
+- **SQL authentication is requested on every branch switch**, as in v4.1. No SQL username or password is saved to disk, and there is no session-only cache and no "Forget login" setting.
+
+### Fixes carried forward
+- **Legacy SQL servers (Jerera `unsupported protocol`)** — the app retries with an older installed ODBC driver when a server cannot speak TLS 1.2, and accepts a per-branch `odbc_driver` override.
+- **Database access errors (4060)** now show every database name tried and explain that the name may have changed or the login needs access granted by the DBA.
+- **Stop and Pause act immediately** — queued receipts are cancelled, stop is checked between ZIMRA requests, and a partial report is saved on stop.
+- **Fiscal-day messaging** no longer claims a scan is running when the day was only selected for verification.
+- **Branch switching** uses one SQL connection for the probe and the company-status read, with stale results discarded.
+- **Responsive desktop UI** with a collapsible branch rail, reflowing day cards, scalable fonts and F11 full screen.
+- **CI** installs `openpyxl` so the Excel report verification test passes from a clean checkout.
+
+### Removed
+- The XAMPP Fleet Dashboard and its collector remain removed. This is a desktop-only release.
+
+### Packaging
+- The RPM download is named `fdms-invoiceguard-4.3.noarch.rpm`. The RPM's internal release number is still required by the RPM format, so `rpm -q` shows `4.3-1`, but the filename no longer carries the confusing `-1`.
 
 ## Packages
 
 | Platform | File |
 |---|---|
-| Windows 10/11 x64 | `FDMS_InvoiceGuard_Setup_4.2.0.exe` (built by CI) |
-| Debian / Ubuntu | `fdms-invoiceguard_4.2.0_all.deb` |
-| Fedora / RHEL / Rocky / Alma | `fdms-invoiceguard-4.2.0-1.noarch.rpm` |
-| XAMPP dashboard | `FDMS_Dashboard_xampp_4.2.0.zip` |
-| Full source snapshot | `FDMS_InvoiceGuard_v4.2.0_source.zip` |
+| Windows 10/11 x64 | `FDMS_InvoiceGuard_Setup_4.3.exe` |
+| Debian / Ubuntu | `fdms-invoiceguard_4.3_all.deb` |
+| Fedora / RHEL / Rocky / Alma | `fdms-invoiceguard-4.3.noarch.rpm` |
+| Full source snapshot | `FDMS_InvoiceGuard_v4.3_source.zip` |
+| Checksums | `SHA256SUMS` |
 
 ## Install
 
-- **Windows:** run the installer.
-- **Debian/Ubuntu:** `sudo apt install ./fdms-invoiceguard_4.2.0_all.deb`,
-  then `sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh`.
-- **Fedora/RHEL:** `sudo dnf install ./fdms-invoiceguard-4.2.0-1*.noarch.rpm`,
-  then `sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh`.
-- **Dashboard:** extract into `C:\xampp\htdocs\fdms`, then open
-  `http://localhost/fdms/setup.php`.
+- **Windows:** run the installer. It upgrades earlier 4.x installations in place.
+- **Debian/Ubuntu:** `sudo apt install ./fdms-invoiceguard_4.3_all.deb`, then `sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh`.
+- **Fedora/RHEL:** `sudo dnf install ./fdms-invoiceguard-4.3.noarch.rpm`, then `sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh`.
 
-Requires Python 3.10+ on Windows; Linux packages pull their own dependencies.
-A SQL login (read-only, plus UPDATE on Company Information for the toggle) and
-Microsoft ODBC Driver 18 for SQL Server are required.
+Requires Python 3.10+ on Windows; Linux packages pull their own dependencies. A SQL login (read-only, plus UPDATE on Company Information for the toggle) and Microsoft ODBC Driver 18 for SQL Server are required.
+
+## Verification
+
+- Unit tests pass (`python3 tests/test_core.py`).
+- Real SQL Server and live ZIMRA endpoints are not exercised in CI.
 
 ## Known limitations
 
-- Real SQL Server and real ZIMRA calls were not exercised here; the logic is
-  covered by 18 unit tests plus a 29-branch simulated collector test.
-- ZIMRA outage detection is based on the public portal answering HTTP requests;
-  a partial outage affecting only some receipts may not be detected.
-- The Windows installer is produced by the GitHub Actions workflow and must be
-  downloaded from the workflow run or the release; it cannot be built on Linux.
-- `install-odbc-driver.sh` follows Microsoft's published steps but was not run
-  in this environment.
+- ZIMRA outage detection is based on the public portal answering HTTP requests; a partial outage affecting only some receipts may not be detected.
+- Stopping a scan still waits for the handful of HTTP requests already in flight (bounded by the request timeout) before saving the partial report.
+- The Windows installer is produced by GitHub Actions and must be downloaded from the release; it cannot be built on Linux.
+- `install-odbc-driver.sh` follows Microsoft's published steps but was not run in this development environment.

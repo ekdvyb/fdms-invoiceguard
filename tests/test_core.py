@@ -1,4 +1,4 @@
-import datetime as dt, sys, unittest
+import datetime as dt, json, sys, tempfile, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 import fdms_core as core
@@ -49,7 +49,7 @@ class FakeDB:
 def install(db):
     import pyodbc
     pyodbc.connect = lambda *a, **k: FakeConn(db)
-    core.pick_driver = lambda: "ODBC Driver 18 for SQL Server"
+    core.pick_driver = lambda prefer=None: prefer or "ODBC Driver 18 for SQL Server"
 
 def text_table(statuses, name="X$Fiscal Day Entry", recon=None):
     """statuses newest first: [(day, status)]; recon: {day: raw-mode} (default Automatic)."""
@@ -214,12 +214,110 @@ class T(unittest.TestCase):
             derived = v["fiscal_table"].rsplit("$", 1)[0] + "$Company Information"
             self.assertIn(derived, [v["company_table"]] + v.get("company_table_alts", []))
 
+    def test_zvishavane_company_table(self):
+        b = core.load_branches(Path(__file__).resolve().parents[1] / "app" / "branches.json")
+        z = b["Zvishavane"]
+        self.assertEqual(z["db"], "ZVISH-2019")
+        self.assertEqual(z["company_table"], "TN Richards Zvishavane - 2019$Company Information")
+        self.assertIn("N Richards Zvishavane - 2019$Company Information",
+                      z.get("company_table_alts", []))
 
-class TestSync(unittest.TestCase):
-    def test_collector_copy_in_sync(self):
-        import filecmp
-        r = Path(__file__).resolve().parents[1]
-        self.assertTrue(filecmp.cmp(r/"app/fdms_core.py", r/"dashboard/collector/fdms_core.py", shallow=False))
-        self.assertTrue(filecmp.cmp(r/"app/branches.json", r/"dashboard/collector/branches.json", shallow=False))
+    def test_branch_json_matches_company_config_txt(self):
+        import re
+        root = Path(__file__).resolve().parents[1]
+        txt = (root / "BRANCH_CONFIGs  on  company information table.txt").read_text()
+        found = re.findall(r'"([^"]+)"\s*:\s*\{\s*"db"\s*:\s*"([^"]+)"\s*,\s*"table"\s*:\s*"([^"]+)"', txt)
+        self.assertGreaterEqual(len(found), 27)
+        branches = core.load_branches(root / "app" / "branches.json")
+        self.assertNotIn("Chinge Hardware", branches)
+        self.assertNotIn("Chinge Wholesale", branches)
+        for name, db, table in found:
+            cfg = branches[name]
+            self.assertEqual(cfg["db"], db, name)
+            self.assertEqual(cfg["company_table"], table, name)
+            prefix = table.rsplit("$", 1)[0]
+            self.assertEqual(cfg["fiscal_table"], prefix + "$Fiscal Day Entry", name)
+            self.assertEqual(cfg["posted_table"], prefix + "$Posted POS Document", name)
+
+    def test_chipinge_config_from_txt_files(self):
+        b = core.load_branches(Path(__file__).resolve().parents[1] / "app" / "branches.json")
+        h, w = b["Chipinge Hardware"], b["Chipinge Wholesale"]
+        self.assertEqual(h["db"], "CHPHW-2019")
+        self.assertIn("CHPHW", h.get("db_alts", []))
+        self.assertEqual(w["db"], "CHWS-2024")
+        self.assertIn("CHIPWS-2024", w.get("db_alts", []))
+        for cfg in (h, w):
+            self.assertTrue(cfg["company_table"].startswith("N RICHARDS CHINGE "))
+            self.assertTrue(cfg["fiscal_table"].startswith("N RICHARDS CHINGE "))
+            self.assertTrue(cfg["posted_table"].startswith("N RICHARDS CHINGE "))
+        self.assertEqual(h["ip"], "10.10.58.2")
+
+    def test_reason_does_not_claim_a_scan_is_running(self):
+        """A selected day must not be described as 'scanning' - no scan was started."""
+        cases = [
+            [(9, "FiscalDayCloseFailed"), (8, "FiscalDayClosed")],
+            [(9, "FiscalDayOpened"), (8, "FiscalDayCloseFailed")],
+            [(9, "FiscalDayClosed"), (8, "FiscalDayCloseFailed")],
+        ]
+        for rows in cases:
+            _, dec = sess(FakeDB(text_table(rows))).probe()
+            self.assertIsNotNone(dec.target)
+            self.assertNotIn("scanning it", dec.reason.lower())
+            self.assertIn("press scan", dec.reason.lower())
+
+    def test_driver_override_and_tls_guidance(self):
+        self.assertTrue(core.is_tls_error(Exception("SSL provider: unsupported protocol")))
+        self.assertFalse(core.is_tls_error(Exception("Login failed for user")))
+        s = sess(FakeDB(text_table([])))
+        s.cfg["odbc_driver"] = "ODBC Driver 17 for SQL Server"
+        cs = s._conn_str("JERERA-2024")
+        self.assertIn("ODBC Driver 17 for SQL Server", cs)
+        msg = s.safe(Exception("[08001] SSL provider: unsupported protocol"))
+        self.assertIn("TLS guidance", msg)
+        self.assertNotIn("10.", msg)
+
+    def test_db_access_guidance(self):
+        self.assertTrue(core.is_db_access_error(Exception("Cannot open database 'CHPHW' (4060)")))
+        self.assertFalse(core.is_db_access_error(Exception("Login failed for user 'u'")))
+        s = sess(FakeDB(text_table([])))
+        msg = s.safe(Exception("Cannot open database 'CHPHW' requested by the login. (4060)"))
+        self.assertIn("Database access", msg)
+        self.assertIn("Tried: d", msg)         # database names tried are shown, IP is not
+        self.assertNotIn("10.", msg)
+
+    def test_settings_save_never_writes_sql_credentials(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = core.Settings(Path(d) / "settings.json")
+            s["sql_user"] = "sa"
+            s["sql_password"] = "SuperSecret"
+            s.save()
+            saved = json.loads((Path(d) / "settings.json").read_text())
+            self.assertNotIn("sql_user", saved)
+            self.assertNotIn("sql_password", saved)
+            self.assertNotIn("SuperSecret", (Path(d) / "settings.json").read_text())
+            # Old settings files with a saved password are ignored too.
+            (Path(d) / "settings.json").write_text(
+                json.dumps({"sql_user": "old", "sql_password": "OldSecret"}))
+            loaded = core.Settings(Path(d) / "settings.json")
+            self.assertFalse(loaded.configured)
+
+    def test_verify_receipt_honours_stop(self):
+        from threading import Event
+        stop = Event()
+
+        class StopSession:
+            def __init__(self): self.calls = 0; self.text = "INVOICE IS VALID"
+            def get(self, url, **kw):
+                self.calls += 1
+                stop.set()                      # user hits Stop while request is in flight
+                class R: pass
+                r = R(); r.text = self.text
+                return r
+
+        s = StopSession()
+        res = core.verify_receipt(s, "https://fdms.zimra.co.zw/Receipt/VerifyReceipt?code=ABC", stop=stop)
+        self.assertEqual(res["Status"], "STOP")
+        self.assertFalse(res["Valid"])
+        self.assertEqual(s.calls, 1)             # must not start the follow-up request
 
 if __name__ == "__main__": unittest.main(verbosity=1)

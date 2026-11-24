@@ -11,7 +11,7 @@ python -m PyInstaller packaging\windows\FDMS_InvoiceGuard.spec --noconfirm || go
 echo [3/3] Building installer (optional)...
 where iscc >nul 2>nul && iscc packaging\windows\installer.iss || echo     Inno Setup not found - skipping installer. The app is in dist\FDMS_InvoiceGuard\
 echo.
-echo Done.  dist\FDMS_InvoiceGuard\FDMS_InvoiceGuard.exe   and   dist\FDMS_InvoiceGuard_Setup_4.2.0.exe
+echo Done.  dist\FDMS_InvoiceGuard\FDMS_InvoiceGuard.exe   and   dist\FDMS_InvoiceGuard_Setup_4.3.exe
 pause & exit /b 0
 :err
 echo BUILD FAILED & pause & exit /b 1

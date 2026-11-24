@@ -1,24 +1,96 @@
 name: build
-on: { push: { tags: ["v*"] }, workflow_dispatch: {} }
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build when run manually (e.g. 4.3)"
+        required: false
+        default: "4.3"
+
+permissions:
+  contents: write
+
 jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - id: version
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            V="${GITHUB_REF_NAME#v}"
+          else
+            V="${{ inputs.version || '4.3' }}"
+          fi
+          echo "version=${V}" >> "$GITHUB_OUTPUT"
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y unixodbc-dev
+      - run: python -m pip install pyodbc requests xlsxwriter openpyxl
+      - run: python3 tests/test_core.py
+
   windows:
+    needs: [meta, test]
     runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: choco install innosetup -y --no-progress
-      - run: |
-          python -m pip install pyinstaller pyodbc xlsxwriter requests
-          python -m PyInstaller packaging/windows/FDMS_InvoiceGuard.spec --noconfirm
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\windows\installer.iss
+      - run: python -m pip install pyinstaller pyodbc xlsxwriter requests
+      - run: python -m PyInstaller packaging/windows/FDMS_InvoiceGuard.spec --noconfirm
+      - run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVer=$env:VERSION" "packaging\windows\installer.iss"'
       - uses: actions/upload-artifact@v4
         with: { name: windows, path: dist/FDMS_InvoiceGuard_Setup_*.exe }
+
   linux:
+    needs: [meta, test]
     runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y rpm
       - run: bash packaging/linux/build_deb.sh && bash packaging/linux/build_rpm.sh
       - uses: actions/upload-artifact@v4
         with: { name: linux, path: "dist/*.deb\ndist/*.rpm" }
+
+  release:
+    needs: [meta, windows, linux]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dist/ci }
+      - name: Assemble release assets
+        run: |
+          set -euo pipefail
+          mkdir -p dist/release
+          cp dist/ci/windows/*.exe dist/release/
+          cp dist/ci/linux/*.deb dist/ci/linux/*.rpm dist/release/
+          git archive --format=zip -o "dist/release/FDMS_InvoiceGuard_v${VERSION}_source.zip" HEAD
+          (cd dist/release && sha256sum ./* > SHA256SUMS)
+          ls -lh dist/release
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: FDMS InvoiceGuard v${{ needs.meta.outputs.version }}
+          body_path: RELEASE_NOTES.md
+          files: dist/release/*
+          fail_on_unmatched_files: true

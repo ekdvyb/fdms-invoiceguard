@@ -1,47 +1,18 @@
 # Releasing FDMS InvoiceGuard
 
-Everything here uses the GitHub CLI (`gh`) plus plain `git`. The repository is
-private, so every command below assumes you are signed in as **ekdvyb**.
+The repository is private; publish from a machine signed in as **ekdvyb**. The XAMPP dashboard was removed in 4.2.1 — releases are desktop-only.
 
 ## One-time setup
 
 ```bash
-# Install git + GitHub CLI (Debian/Ubuntu)
-sudo apt install git
-# Fedora/RHEL: sudo dnf install git gh
-
-# Log in once. Opens a browser and stores a token for this machine.
+sudo apt install git gh                 # Fedora/RHEL: sudo dnf install git gh
 gh auth login --hostname github.com --git-protocol https --web --scopes "repo,workflow"
 gh auth status
 ```
 
-If `gh` is not in your package repository, download the standalone binary:
+## Cut a release (4.3)
 
-```bash
-mkdir -p ~/.local/bin
-# pick the latest version from https://github.com/cli/cli/releases
-curl -sL https://github.com/cli/cli/releases/latest/download/gh_*_linux_amd64.tar.gz | tar xz
-cp gh_*_linux_amd64/bin/gh ~/.local/bin/
-```
-
-## First push (already done for v4.1.0)
-
-```bash
-cd "FDMS DEV"
-git init
-git add .
-git commit -m "FDMS InvoiceGuard v4.1.0"
-gh repo create fdms-invoiceguard --private --source=. --remote=origin --push
-```
-
-## Cut a new release
-
-1. **Bump the version** in these places so the binaries agree with the tag:
-   * `packaging/windows/installer.iss` → `#define AppVer "4.1.0"`
-   * `packaging/windows/build_windows.bat` → filename in the final `echo`
-   * `packaging/linux/build_deb.sh` / `build_rpm.sh` → `VER="${VERSION:-4.1.0}"`
-   * `packaging/linux/fdms-invoiceguard.spec` → `Version:` fallback and `%changelog`
-   * `README.md` → the Download table
+1. **Check the version everywhere.** The runtime version lives in `app/fdms_core.py` (`APP_VERSION`). Packaging defaults: `packaging/windows/installer.iss`, `packaging/windows/build_windows.bat`, `packaging/linux/build_deb.sh`, `packaging/linux/build_rpm.sh`, `packaging/linux/fdms-invoiceguard.spec`. Update `README.md` and `RELEASE_NOTES.md` too.
 
 2. **Run the tests** (no SQL Server needed):
 
@@ -49,61 +20,46 @@ gh repo create fdms-invoiceguard --private --source=. --remote=origin --push
    python3 tests/test_core.py
    ```
 
-3. **Build locally** (optional — CI builds the Windows installer and Linux
-   packages for you, but local builds are faster to smoke-test):
-
-   ```bash
-   bash packaging/linux/build_deb.sh
-   bash packaging/linux/build_rpm.sh          # needs rpmbuild
-   # Windows: packaging\windows\build_windows.bat
-   ```
-
-4. **Commit and tag**:
+3. **Commit and tag**:
 
    ```bash
    git add -A
-   git commit -m "Release v4.2.0"
-   git tag -a v4.2.0 -m "FDMS InvoiceGuard v4.2.0"
+   git commit -m "Release v4.3"
+   git tag -a v4.3 -m "FDMS InvoiceGuard v4.3"
    git push origin main
-   git push origin v4.2.0
+   git push origin v4.3
    ```
 
-   Pushing the `v*` tag starts `.github/workflows/build.yml`, which builds
-   `FDMS_InvoiceGuard_Setup_*.exe`, `*.deb` and `*.rpm` and attaches them as
-   workflow artifacts.
-
-5. **Create the GitHub Release** and attach the packages:
+4. **Let CI publish.** Pushing the `v*` tag runs `.github/workflows/build.yml`: tests, Windows installer (`FDMS_InvoiceGuard_Setup_4.3.exe`), Debian `.deb`, Fedora/RHEL `.rpm`, then the source zip and `SHA256SUMS` are attached to a new GitHub Release automatically. Watch it:
 
    ```bash
-   gh release create v4.2.0 \
-     dist/fdms-invoiceguard_4.2.0_all.deb \
-     dist/fdms-invoiceguard-4.2.0-*.noarch.rpm \
-     dist/FDMS_Dashboard_xampp_4.2.0.zip \
-     --title "FDMS InvoiceGuard v4.2.0" \
-     --notes-file RELEASE_NOTES.md
+   gh run watch
+   gh release view v4.3
    ```
 
-   To pull the CI-built Windows installer instead of building it yourself:
+   `workflow_dispatch` builds the same packages as workflow artifacts without creating a release (supply the `version` input when the tag is absent).
 
-   ```bash
-   gh run list --workflow build.yml --limit 1
-   gh run download <run-id> --name windows --dir dist
-   gh run download <run-id> --name linux   --dir dist
-   gh release upload v4.2.0 dist/*
-   ```
+## Building locally (optional)
 
-6. **Verify** the release page:
+```bash
+bash packaging/linux/build_deb.sh
+bash packaging/linux/build_rpm.sh        # needs rpmbuild
+bash packaging/build_release.sh          # source zip + SHA256SUMS
+# Windows: packaging\windows\build_windows.bat
+```
 
-   ```bash
-   gh release view v4.2.0
-   ```
+Then upload the assets by hand if needed:
+
+```bash
+gh release create v4.3 dist/release/* \
+  --title "FDMS InvoiceGuard v4.3" --notes-file RELEASE_NOTES.md
+# or, if the release already exists:
+gh release upload v4.3 dist/release/* --clobber
+```
 
 ## Notes
 
-* `dist/` is git-ignored on purpose. Binaries live on the Releases page, not in
-  the repository, so the clone stays small.
-* Never commit `dashboard/config.php` or any SQL password. `config.sample.php`
-  is the template that ships.
-* The repository is **private** because `app/branches.json` contains the
-  internal `10.10.x.x` branch IPs and real database/table names. If you ever
-  make it public, strip that file first.
+- `dist/` is git-ignored: binaries live on the Releases page, not in git.
+- Never commit a SQL password or a local `settings.json`.
+- `app/branches.json` contains internal `10.10.x.x` addresses and real database names — keep the repository private.
+- The Inno Setup `AppId` is deliberately stable across patch releases so Windows upgrades replace the existing installation.

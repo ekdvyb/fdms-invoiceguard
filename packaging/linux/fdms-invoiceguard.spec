@@ -1,6 +1,6 @@
 Name:           fdms-invoiceguard
-Version:        %{?ver}%{!?ver:4.2.0}
-Release:        3%{?dist}
+Version:        %{?ver}%{!?ver:4.3}
+Release:        1%{?dist}
 Summary:        FDMS InvoiceGuard - fiscal day invoice validator
 License:        Proprietary
 URL:            https://zerobug.invalid
@@ -65,6 +65,33 @@ fi
 /usr/share/doc/fdms-invoiceguard
 
 %changelog
+* Tue Nov 24 2026 ZEROBUG INC <support@zerobug.invalid> - 4.3-1
+- Rebuilt from the v4.2.0 codebase with the corrected branch configuration:
+  Zvishavane company table, Chipinge Hardware database CHPHW-2019 and the
+  CHINGE table spellings for both Chipinge branches.
+- SQL authentication is requested on every branch switch again; no SQL login
+  is cached or saved to disk.
+- RPM download filename no longer includes the "-1" release suffix.
+
+* Tue Nov 24 2026 ZEROBUG INC <support@zerobug.invalid> - 4.2.2-1
+- Chipinge Hardware now connects to the CHPHW-2019 database (confirmed on the
+  server); the old CHPHW name is kept as a fallback.
+- SQL database-access failures (4060) now list every database name tried and
+  explain that the name may have changed or access must be granted by the DBA.
+
+* Tue Nov 24 2026 ZEROBUG INC <support@zerobug.invalid> - 4.2.1-1
+- Fix the Zvishavane Company Information table config; accept both the
+  TN Richards and N Richards table names via an automatic fallback.
+- Responsive desktop UI: reflowing day cards, collapsible branch rail,
+  scalable fonts, F11 full screen, smoother branch switching with one
+  SQL connection and a session-only login.
+- Stop and Pause now act immediately: queued receipts are cancelled, stop is
+  checked between ZIMRA requests, and a partial report is saved on stop.
+- The fiscal-day banner no longer claims a scan is running when the day was
+  only selected for verification.
+- The XAMPP dashboard and collector were removed; this is a desktop-only
+  release. Assets include the source zip and SHA256SUMS.
+
 * Mon Nov 23 2026 ZEROBUG INC <support@zerobug.invalid> - 4.2.0-1
 - Live ZIMRA availability indicator: red warning with down-time, invoice
   checking blocked while fdms.zimra.co.zw is offline.
