@@ -9,10 +9,10 @@ Pre-built packages are published on the [Releases](../../releases/latest) page:
 
 | Platform | Asset | Install |
 |---|---|---|
-| Windows 10/11 (64-bit) | `FDMS_InvoiceGuard_Setup_4.2.1.exe` | Run the installer |
-| Debian / Ubuntu | `fdms-invoiceguard_4.2.1_all.deb` | `sudo apt install ./fdms-invoiceguard_4.2.1_all.deb` |
-| Fedora / RHEL / Rocky / Alma | `fdms-invoiceguard-4.2.1-*.noarch.rpm` | `sudo dnf install ./fdms-invoiceguard-4.2.1-*.noarch.rpm` |
-| Source | `FDMS_InvoiceGuard_v4.2.1_source.zip` | Complete v4.2.1 source tree |
+| Windows 10/11 (64-bit) | `FDMS_InvoiceGuard_Setup_4.2.2.exe` | Run the installer |
+| Debian / Ubuntu | `fdms-invoiceguard_4.2.2_all.deb` | `sudo apt install ./fdms-invoiceguard_4.2.2_all.deb` |
+| Fedora / RHEL / Rocky / Alma | `fdms-invoiceguard-4.2.2-*.noarch.rpm` | `sudo dnf install ./fdms-invoiceguard-4.2.2-*.noarch.rpm` |
+| Source | `FDMS_InvoiceGuard_v4.2.2_source.zip` | Complete v4.2.2 source tree |
 
 After installing on Linux, run `sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh` once to add the Microsoft ODBC Driver 18 for SQL Server.
 
@@ -37,9 +37,10 @@ If the column stores **numbers** (a NAV option field), map them once in Settings
 a failed day whose mode is auto is highlighted as **Auto · failed**.
 
 ## Branch data
-`app/branches.json` merges your three sources: 29 branches, IP, database, posted-documents table, fiscal-day-entry table. All 29 IPs agree between the old app and the spreadsheet. Two entries differed between sources and are kept as fallbacks, and the app also auto-discovers any `*$Fiscal Day Entry` table in the database if a name is wrong:
+`app/branches.json` merges your three sources: 29 branches, IP, database, posted-documents table, fiscal-day-entry table. All 29 IPs agree between the old app and the spreadsheet. A few entries needed correcting and are kept as fallbacks, and the app also auto-discovers any `*$Fiscal Day Entry` table in the database if a name is wrong:
 
-* Chipinge Hardware / Chipinge Wholesale: your fiscal-entry file spells them "CHINGE"; the old app says "CHIPINGE". Wholesale database: old app `CHIPWS-2024`, fiscal file `CHWS-2024` (both tried).
+* Chipinge Hardware: the database is `CHPHW-2019` (confirmed on the server); the old `CHPHW` name is still tried as a fallback. Wholesale database: old app `CHIPWS-2024`, fiscal file `CHWS-2024` (both tried).
+* Chipinge table names: your fiscal-entry file spells them "CHINGE"; the old app says "CHIPINGE". Both spellings are accepted for the fiscal and company tables.
 * Zvishavane: the canonical company table is `TN Richards Zvishavane - 2019$Company Information`, with `N Richards Zvishavane - 2019$Company Information` accepted as an alternate if the first name is not present.
 
 Branch overrides: put a `branches.json` in the app's config folder (`%APPDATA%\FDMS_InvoiceGuard` or `~/.config/fdms-invoiceguard`) and it wins over the bundled one.
@@ -52,6 +53,9 @@ If a branch fails with `SSL provider: error:0a000102:ssl routines::unsupported p
 ```
 
 The error message itself now explains these three options instead of showing a raw ODBC code.
+
+### Database access errors (e.g. Chipinge Hardware)
+Error `4060` / `Cannot open database "..." requested by the login` is **not** a wrong password — SQL Server refused the login on that database. The message now shows the exact database names the app tried and the server. If the name changed, it can be added as a `db_alts` fallback for that branch; if the name is correct, the DBA must grant the login access to that database.
 
 ## ZIMRA availability & branch offline flag
 
@@ -78,17 +82,17 @@ The layout reflows instead of clipping: the branch rail collapses on narrow wind
 
 ## Install
 ### Windows
-On a Windows PC with Python 3.10+ (64-bit): double-click `packaging\windows\build_windows.bat`. It produces `dist\FDMS_InvoiceGuard\FDMS_InvoiceGuard.exe` and, if Inno Setup 6 is installed, `dist\FDMS_InvoiceGuard_Setup_4.2.1.exe`. No pandas any more, so the build is much smaller. Windows' built-in "SQL Server" ODBC driver is enough.
+On a Windows PC with Python 3.10+ (64-bit): double-click `packaging\windows\build_windows.bat`. It produces `dist\FDMS_InvoiceGuard\FDMS_InvoiceGuard.exe` and, if Inno Setup 6 is installed, `dist\FDMS_InvoiceGuard_Setup_4.2.2.exe`. No pandas any more, so the build is much smaller. Windows' built-in "SQL Server" ODBC driver is enough.
 
 ### Debian / Ubuntu
 ```
-sudo apt install ./fdms-invoiceguard_4.2.1_all.deb
+sudo apt install ./fdms-invoiceguard_4.2.2_all.deb
 sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh   # Microsoft ODBC Driver 18 (needed on Linux)
 fdms-invoiceguard                                              # or the menu entry
 ```
 ### Fedora / RHEL / Rocky / Alma
 ```
-sudo dnf install ./fdms-invoiceguard-4.2.1-1*.noarch.rpm
+sudo dnf install ./fdms-invoiceguard-4.2.2-1*.noarch.rpm
 sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh
 ```
 (RHEL-family needs EPEL for `python3-pyodbc`.) First start asks for the SQL login once; after that you only pick a branch. For rollout, put `sql_user`/`sql_password` in `/etc/fdms-invoiceguard/settings.json` (see the `.example`) or `C:\ProgramData\FDMS_InvoiceGuard\settings.json`.

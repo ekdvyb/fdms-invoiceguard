@@ -1,5 +1,5 @@
 Name:           fdms-invoiceguard
-Version:        %{?ver}%{!?ver:4.2.1}
+Version:        %{?ver}%{!?ver:4.2.2}
 Release:        1%{?dist}
 Summary:        FDMS InvoiceGuard - fiscal day invoice validator
 License:        Proprietary
@@ -65,6 +65,12 @@ fi
 /usr/share/doc/fdms-invoiceguard
 
 %changelog
+* Tue Nov 24 2026 ZEROBUG INC <support@zerobug.invalid> - 4.2.2-1
+- Chipinge Hardware now connects to the CHPHW-2019 database (confirmed on the
+  server); the old CHPHW name is kept as a fallback.
+- SQL database-access failures (4060) now list every database name tried and
+  explain that the name may have changed or access must be granted by the DBA.
+
 * Tue Nov 24 2026 ZEROBUG INC <support@zerobug.invalid> - 4.2.1-1
 - Fix the Zvishavane Company Information table config; accept both the
   TN Richards and N Richards table names via an automatic fallback.

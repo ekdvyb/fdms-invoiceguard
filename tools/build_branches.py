@@ -15,7 +15,9 @@ for line in txt.splitlines():
     k = re.match(r'\s*"([^"]+)"', line)
     if t and k: txt_tables[k.group(1)] = t.group(1).strip()
 txt_tables["Marondera"] = "Norich Sales Marondera - 2024$Fiscal Day Entry"
-txt_db = {"Chipinge Hardware": "CHPHW", "Chipinge Wholesale": "CHWS-2024"}  # from txt "Chinge ..." lines
+txt_db = {"Chipinge Hardware": "CHPHW-2019", "Chipinge Wholesale": "CHWS-2024"}  # from corrected company-info txt
+# Old v3.3 config names kept as fallbacks for installs that still use them.
+db_override_fallbacks = {"Chipinge Hardware": "CHPHW"}
 alias = {"Chinge Hardware": "Chipinge Hardware", "Chinge Wholesale": "Chipinge Wholesale"}
 txt_tables = {alias.get(k, k): v for k, v in txt_tables.items()}
 
@@ -38,13 +40,18 @@ for name in sorted(cfg):
         "Chipinge Wholesale": "N RICHARDS CHINGE WS - 2024$Company Information",
     }
     company = company_override.get(name, fiscal.rsplit("$", 1)[0] + "$Company Information")
-    entry = {"db": c["db"], "ip": c["ip"], "posted_table": c["table"], "fiscal_table": fiscal,
+    entry = {"db": txt_db.get(name, c["db"]), "ip": c["ip"], "posted_table": c["table"], "fiscal_table": fiscal,
              "company_table": company}
     if name in company_override:
         entry["company_table_alts"] = [fiscal.rsplit("$", 1)[0] + "$Company Information"]
     if alts: entry["fiscal_table_alts"] = alts
-    if name in txt_db and txt_db[name] != c["db"]:
-        entry["db_alts"] = [txt_db[name]]; notes.append(f"{name}: db differs py='{c['db']}' txt='{txt_db[name]}'")
+    if name in db_override_fallbacks and c["db"] != entry["db"]:
+        entry["db_alts"] = [c["db"]]
+        notes.append(f"{name}: db corrected to '{entry['db']}' (old '{c['db']}' kept as fallback)")
+    if name in txt_db and txt_db[name] != entry["db"]:
+        db_alts = entry.setdefault("db_alts", [])
+        if txt_db[name] not in db_alts: db_alts.append(txt_db[name])
+        notes.append(f"{name}: db differs py='{c['db']}' txt='{txt_db[name]}'")
     key = xl_alias.get(name.lower(), name.lower().replace("&","and"))
     xip = xl.get(key)
     if xip is None: notes.append(f"{name}: not found in xlsx")

@@ -222,6 +222,13 @@ class T(unittest.TestCase):
         self.assertIn("N Richards Zvishavane - 2019$Company Information",
                       z.get("company_table_alts", []))
 
+    def test_chipinge_hardware_database(self):
+        b = core.load_branches(Path(__file__).resolve().parents[1] / "app" / "branches.json")
+        h = b["Chipinge Hardware"]
+        self.assertEqual(h["db"], "CHPHW-2019")   # confirmed on the live server
+        self.assertIn("CHPHW", h.get("db_alts", []))
+        self.assertEqual(h["ip"], "10.10.58.2")
+
     def test_reason_does_not_claim_a_scan_is_running(self):
         """A selected day must not be described as 'scanning' - no scan was started."""
         cases = [
@@ -244,6 +251,15 @@ class T(unittest.TestCase):
         self.assertIn("ODBC Driver 17 for SQL Server", cs)
         msg = s.safe(Exception("[08001] SSL provider: unsupported protocol"))
         self.assertIn("TLS guidance", msg)
+        self.assertNotIn("10.", msg)
+
+    def test_db_access_guidance(self):
+        self.assertTrue(core.is_db_access_error(Exception("Cannot open database 'CHPHW' (4060)")))
+        self.assertFalse(core.is_db_access_error(Exception("Login failed for user 'u'")))
+        s = sess(FakeDB(text_table([])))
+        msg = s.safe(Exception("Cannot open database 'CHPHW' requested by the login. (4060)"))
+        self.assertIn("Database access", msg)
+        self.assertIn("Tried: d", msg)         # database names tried are shown, IP is not
         self.assertNotIn("10.", msg)
 
     def test_verify_receipt_honours_stop(self):

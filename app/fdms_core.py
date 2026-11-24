@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 APP_NAME = "FDMS InvoiceGuard"
-APP_VERSION = "v4.2.1"
+APP_VERSION = "v4.2.2"
 DEVELOPER = "ZEROBUG INC"
 SLUG = "fdms-invoiceguard"
 
@@ -322,6 +322,13 @@ def is_tls_error(err) -> bool:
     return any(m in s for m in _TLS_MARKERS)
 
 
+def is_db_access_error(err) -> bool:
+    """SQL Server 4060 / 911: the login cannot open the named database."""
+    s = str(err).lower()
+    return ("4060" in s or "cannot open database" in s
+            or ("does not exist" in s and "database" in s))
+
+
 def pick_driver(prefer: str | None = None) -> str:
     import pyodbc
     have = pyodbc.drivers()
@@ -495,6 +502,12 @@ class BranchSession:
                   "ODBC Driver 18 requires TLS 1.2. Fix the server's TLS settings, install "
                   "'ODBC Driver 17 for SQL Server' (the app will then retry automatically), or set "
                   "\"odbc_driver\" for this branch in branches.json to a driver installed here.")
+        if is_db_access_error(s):
+            tried = [self.cfg["db"]] + list(self.cfg.get("db_alts", []))
+            s += (f"\n\n[Database access] The login could not open the database. Tried: {', '.join(tried)} "
+                  "on [server]. Either the database name has changed (send the exact name shown in the "
+                  "error to support so a fallback can be added) or this login needs access granted to "
+                  "that database by the DBA.")
         return s
 
     def close(self):

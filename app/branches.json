@@ -42,7 +42,8 @@
     "company_table": "NORICH SALES CHINHOYI - 2019$Company Information"
   },
   "Chipinge Hardware": {
-    "db": "CHPHW",
+    "db": "CHPHW-2019",
+    "db_alts": ["CHPHW"],
     "ip": "10.10.58.2",
     "posted_table": "N RICHARDS CHIPINGE HW - 2019$Posted POS Document",
     "fiscal_table": "N RICHARDS CHIPINGE HW - 2019$Fiscal Day Entry",
