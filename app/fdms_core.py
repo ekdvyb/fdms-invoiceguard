@@ -438,12 +438,14 @@ class BranchSession:
         self.conn = None
         self.fiscal_table = cfg["fiscal_table"]
         self.posted_table = cfg["posted_table"]
+        self.posted_table_alts = [t for t in cfg.get("posted_table_alts", []) if t != self.posted_table]
         self.company_table = company_table_name(cfg)
         self.db = cfg["db"]
         self.cols: dict = {}
         self.col_names: list[str] = []
         self.unmapped_raw: set[str] = set()
         self._offline_col: Optional[str] = None
+        self._posted_resolved = False
 
     # -- connection -------------------------------------------------------
     def _conn_str(self, db: str, drv: str | None = None) -> str:
@@ -488,6 +490,12 @@ class BranchSession:
                     if drv != drivers[0]:
                         self.log(f"Connected with '{drv}': '{drivers[0]}' could not negotiate TLS "
                                  "with this server.", "warn")
+                    if not self._posted_resolved:
+                        self._posted_resolved = True
+                        try:
+                            self.resolve_posted_table()
+                        except Exception as e:  # noqa: BLE001 - never break the session over name probing
+                            self.log(f"Posted table probe failed: {self.safe(e)}", "warn")
                     return c
                 except Exception as e:  # noqa: BLE001
                     last = e
@@ -528,6 +536,29 @@ class BranchSession:
         cur = self.connect().cursor()
         cur.execute("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = ? ORDER BY ORDINAL_POSITION", table)
         return [r[0] for r in cur.fetchall()]
+
+    def resolve_posted_table(self) -> str:
+        """Use the first configured '$Posted POS Document' table that exists.
+
+        Alternate names from older versions are kept in branches.json, so a
+        renamed NAV table does not silently disable QR reads or the
+        '[FDMS Exported to Zimra]' submission check.
+        """
+        existing: list[str] = []
+        for table in [self.posted_table] + self.posted_table_alts:
+            cols = self._columns_of(table)
+            if not cols:
+                continue
+            existing.append(table)
+            # A table carrying the export flag is the active POS table; prefer
+            # it over a stale renamed table that may still exist in the DB.
+            if any(str(c).lower() == "fdms exported to zimra" for c in cols):
+                break
+        chosen = existing[0] if existing else self.posted_table
+        if chosen != self.posted_table:
+            self.log(f"Posted POS table resolved to alternate name '{chosen}'.", "warn")
+        self.posted_table = chosen
+        return chosen
 
     def resolve_fiscal_table(self) -> str:
         """Configured name -> alternates -> any '*$Fiscal Day Entry' table in the DB."""
@@ -642,28 +673,59 @@ class BranchSession:
                 return []
 
     def check_zimra_export(self, day_no: str) -> dict:
-        cur = self.connect().cursor()
+        """Was this fiscal day submitted to ZIMRA?
+
+        ``ok=False`` means unsubmitted invoices were found. ``checked=False``
+        means the [FDMS Exported to Zimra] flag could not be read from any
+        configured table - callers must report that instead of assuming the
+        day was submitted, and fall back to checking every receipt.
+        """
         day = q("FDMS Fiscal Day No_")
         exp = q("FDMS Exported to Zimra")
-        try:
-            cur.execute(
-                f"SELECT COUNT(*) AS total, "
-                f"SUM(CASE WHEN {exp} = 1 OR {exp} = '1' OR UPPER(CAST({exp} AS NVARCHAR(10))) = 'YES' OR UPPER(CAST({exp} AS NVARCHAR(10))) = 'TRUE' THEN 1 ELSE 0 END) AS exported, "
-                f"SUM(CASE WHEN {exp} IS NULL OR {exp} = 0 OR {exp} = '0' OR UPPER(CAST({exp} AS NVARCHAR(10))) = 'NO' OR UPPER(CAST({exp} AS NVARCHAR(10))) = 'FALSE' THEN 1 ELSE 0 END) AS not_exported "
-                f"FROM {q(self.posted_table)} WITH (NOLOCK) WHERE {day} = ?", str(day_no))
-            row = cur.fetchone()
-            if row:
+        tried: list[str] = []
+        empty: Optional[dict] = None
+        for table in list(dict.fromkeys([self.posted_table] + self.posted_table_alts)):
+            note = table
+            tried.append(note)
+            try:
+                cols = [str(c).lower() for c in self._columns_of(table)]
+            except Exception as e:  # noqa: BLE001
+                tried[-1] += f" (columns unavailable: {self.safe(e).splitlines()[0][:120]})"
+                continue
+            if "fdms exported to zimra" not in cols:
+                tried[-1] += " (no [FDMS Exported to Zimra] column)"
+                continue
+            try:
+                cur = self.connect().cursor()
+                cur.execute(
+                    f"SELECT COUNT(*), "
+                    f"SUM(CASE WHEN {exp} = 1 OR {exp} = '1' OR UPPER(CAST({exp} AS NVARCHAR(10))) IN ('YES','TRUE','Y') THEN 1 ELSE 0 END) "
+                    f"FROM {q(table)} WITH (NOLOCK) WHERE {day} = ?", str(day_no))
+                row = cur.fetchone()
+                if not row:
+                    continue
                 total = int(row[0] or 0)
                 exported = int(row[1] or 0)
-                not_exported = int(row[2] or 0)
-                if not_exported > 0 and exported == 0:
-                    return {"ok": False, "total": total, "exported": 0, "not_exported": not_exported}
-                elif not_exported > exported and not_exported > 0:
-                    return {"ok": False, "total": total, "exported": exported, "not_exported": not_exported}
-                return {"ok": True, "total": total, "exported": exported, "not_exported": not_exported}
-        except Exception:
-            pass
-        return {"ok": True}
+                # Anything not positively flagged as exported counts as NOT
+                # submitted (NULL, 0, NO, and any unexpected value alike).
+                not_exported = total - exported
+                result = {"ok": not_exported == 0,
+                          "checked": True, "total": total, "exported": exported,
+                          "not_exported": not_exported, "table": table}
+                if total == 0:
+                    empty = result          # keep looking in historical tables
+                    continue
+                if table != self.posted_table:
+                    self.log(f"Submission data found in alternate table '{table}'.", "warn")
+                    self.posted_table = table   # QR reads must use the same table
+                return result
+            except Exception as e:  # noqa: BLE001
+                tried[-1] += f" (read failed: {self.safe(e).splitlines()[0][:120]})"
+        if empty is not None:
+            return empty
+        detail = "Could not read [FDMS Exported to Zimra]: " + "; ".join(tried)
+        self.log(detail, "warn")
+        return {"ok": True, "checked": False, "error": detail, "tried": tried}
 
     # -- company information: manual offline marker -----------------------
     def _offline_column(self) -> str:
@@ -810,12 +872,24 @@ def verify_receipt(session, raw_url: str, retries: int = 1, stop=None, pause=Non
             up = text.upper()
             if "CREDIT NOTE" in up or "DEBIT NOTE" in up:
                 doc_type = "NOTE"
-            if "INVOICE IS VALID" in up or ("VALID" in up and "NOT VALID" not in up and "ERRORS" not in up):
-                status, detail, valid = "PASS", "Verified", True
-            elif "NOT FOUND" in up:
+            # Classify strictly. "VALID" is a substring of "INVALID", and a
+            # "Not Found" page can contain the word "valid" elsewhere, so
+            # negative evidence must be checked before any positive match.
+            # Word boundaries keep an advisory sentence such as "if this
+            # invoice is invalid, contact us" from overturning an explicit
+            # "INVOICE IS VALID" result.
+            has_valid_word = re.search(r"\bVALID\b", up) is not None
+            has_invalid_word = re.search(r"\bINVALID\b", up) is not None
+            if "NOT FOUND" in up:
                 status, detail = "FAIL", "Not Found"
-            elif "NOT VALID" in up or "ERRORS" in up:
+            elif "NOT VALID" in up or "VALIDATION ERROR" in up:
                 status, detail = "FAIL", _scrape_errors(text) or "Validation Error"
+            elif "INVOICE IS VALID" in up:
+                status, detail, valid = "PASS", "Verified", True
+            elif has_invalid_word:
+                status, detail = "FAIL", _scrape_errors(text) or "Invalid/Unverified"
+            elif has_valid_word:
+                status, detail, valid = "PASS", "Verified", True
             break
         except Exception as ex:  # noqa: BLE001
             status, detail = "ERROR", str(ex)[:200]

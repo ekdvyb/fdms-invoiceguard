@@ -39,6 +39,7 @@ for name in sorted(cfg):
     fiscal = c["table"].replace("$Posted POS Document", "$Fiscal Day Entry")
     posted = c["table"]
     alts = []
+    posted_alts = []
     t = txt_tables.get(name)
     if t and t != fiscal:
         alts.append(t); notes.append(f"{name}: fiscal table differs  py-derived='{fiscal}'  txt='{t}'")
@@ -51,6 +52,11 @@ for name in sorted(cfg):
         alts = list(dict.fromkeys(alts))
         fiscal = prefix + "$Fiscal Day Entry"
         posted = prefix + "$Posted POS Document"
+        # Keep the old posted-table names too: the submission check queries this
+        # table, and a rename must never silently disable it.
+        posted_alts = list(dict.fromkeys(a for a in
+                          (old_prefix + "$Posted POS Document",
+                           py_fiscal_prefix + "$Posted POS Document") if a != posted))
         company = prefix + "$Company Information"
         company_alts = [old_prefix + "$Company Information",
                         py_fiscal_prefix + "$Company Information"]
@@ -60,6 +66,7 @@ for name in sorted(cfg):
         company = fiscal.rsplit("$", 1)[0] + "$Company Information"
     entry = {"db": txt_db.get(name, c["db"]), "ip": c["ip"], "posted_table": posted, "fiscal_table": fiscal,
              "company_table": company}
+    if posted_alts: entry["posted_table_alts"] = posted_alts
     if company_alts: entry["company_table_alts"] = company_alts
     if alts: entry["fiscal_table_alts"] = alts
     if name in db_override_fallbacks and c["db"] != entry["db"]:

@@ -35,6 +35,7 @@ def main(argv=None):
         print(f"SQL login not set. Edit {st.user_path} (sql_user / sql_password).", file=sys.stderr)
         return 2
     sess = core.BranchSession(name, branches[name], st, lambda m, t="info": print(f"  [{t}] {m}"))
+    chk: dict = {}
     try:
         days, dec = sess.probe()
         print(f"{name}: {dec.reason}")
@@ -49,6 +50,13 @@ def main(argv=None):
         if not day:
             print("Nothing to scan.")
             return 1
+        chk = sess.check_zimra_export(day)
+        if chk.get("checked") is False:
+            print("WARNING: [FDMS Exported to Zimra] could not be read; verifying every receipt.", file=sys.stderr)
+        elif not chk.get("ok"):
+            print(f"ERROR: {chk.get('not_exported')} invoice(s) for fiscal day {day} have NOT been submitted "
+                  "to ZIMRA. Export them first, then scan again.", file=sys.stderr)
+            return 4
         urls = sess.qr_urls(day)
     except Exception as e:  # noqa: BLE001
         print("ERROR:", sess.safe(e), file=sys.stderr)
@@ -61,7 +69,15 @@ def main(argv=None):
         res = list(ex.map(lambda u: core.verify_receipt(s, u), urls))
     out = Path(a.out) if a.out else Path(st["report_dir"] or core.default_report_dir()) / f"ZIMRA_Audit_{name.replace(' ', '_')}_Day_{day}.xlsx"
     chosen = next((d for d in days if d.day_no == str(day)), None)
-    core.write_report(out, name, day, res, {"Reconciliation mode": chosen.recon_label if chosen else ""})
+    meta = {"Reconciliation mode": chosen.recon_label if chosen else ""}
+    if chk.get("checked"):
+        meta["ZIMRA submission"] = "All submitted" if chk.get("ok") else f"NOT SUBMITTED ({chk.get('not_exported')} invoice(s))"
+        meta["Exported to ZIMRA"] = f"{chk.get('exported', 0)} of {chk.get('total', 0)}"
+        meta["Not exported"] = str(chk.get("not_exported", 0))
+        meta["Posted POS table"] = chk.get("table", "")
+    else:
+        meta["ZIMRA submission"] = "UNVERIFIED - submission flag unreadable"
+    core.write_report(out, name, day, res, meta)
     bad = sum(1 for r in res if not r["Valid"])
     print(f"Valid {len(res) - bad}  Invalid {bad}  ->  {out}")
     return 0

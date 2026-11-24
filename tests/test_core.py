@@ -17,6 +17,9 @@ class FakeCursor:
             self.rows = [(c,) for c in self.db.tables.get(params[0], {}).get("cols", [])]
         elif "FROM sys.tables" in s:
             self.rows = [(t,) for t in self.db.tables if t.endswith("$Fiscal Day Entry")]
+        elif "[FDMS Exported to Zimra]" in s:
+            t = next(t for t in self.db.tables if f"[{t}]" in s)
+            self.rows = [self.db.exports.get((t, str(params[0])), (0, 0, 0))]
         elif "COUNT(*)" in s:
             self.rows = [(d, n, n - 1) for d, n in self.db.counts.items() if d in params]
         elif "CAST(" in s and "NVARCHAR(MAX)" in s:
@@ -43,8 +46,9 @@ class FakeConn:
     def close(self): pass
 
 class FakeDB:
-    def __init__(self, tables, counts=None, urls=None):
-        self.tables, self.counts, self.urls, self.log, self.updates = tables, counts or {}, urls or {}, [], []
+    def __init__(self, tables, counts=None, urls=None, exports=None):
+        self.tables, self.counts, self.urls = tables, counts or {}, urls or {}
+        self.exports, self.log, self.updates = exports or {}, [], []
 
 def install(db):
     import pyodbc
@@ -164,10 +168,14 @@ class T(unittest.TestCase):
         res = [{"URL": "https://x/1", "Status": "PASS", "Detail": "Verified", "Type": "INVOICE", "Valid": True},
                {"URL": "https://x/2", "Status": "FAIL", "Detail": "Bad VAT", "Type": "INVOICE", "Valid": False},
                {"URL": "https://x/3", "Status": "PASS", "Detail": "Verified", "Type": "NOTE", "Valid": True}]
-        p = core.write_report(Path("/tmp/claude-0/rep.xlsx"), "Karoi", "9", res)
+        p = core.write_report(Path("/tmp/claude-0/rep.xlsx"), "Karoi", "9", res,
+                              {"ZIMRA submission": "NOT SUBMITTED (2 invoice(s))", "Not exported": "2"})
         import openpyxl; wb = openpyxl.load_workbook(p)
         self.assertEqual(wb.sheetnames, ["SUMMARY", "INVALID_INVOICES", "VALID_INVOICES", "CREDIT_DEBIT_NOTES"])
         self.assertEqual(wb["INVALID_INVOICES"]["C2"].value, "Bad VAT")
+        summary = {r[0].value: r[1].value for r in wb["SUMMARY"].iter_rows(min_row=1)}
+        self.assertEqual(summary["ZIMRA submission"], "NOT SUBMITTED (2 invoice(s))")
+        self.assertEqual(summary["Not exported"], "2")
 
     def test_company_offline_toggle(self):
         table = "X$Company Information"
@@ -270,6 +278,13 @@ class T(unittest.TestCase):
             self.assertEqual(cfg["company_table"], company_prefix + "$Company Information", name)
             self.assertEqual(cfg["fiscal_table"], posted_prefix + "$Fiscal Day Entry", name)
         self.assertEqual(b["Chipinge Hardware"]["db"], "CHPHW-2019")
+        # Historical posted-table names stay available so the submission check
+        # cannot be disabled by the prefix correction.
+        self.assertIn("TN Richards Zvishavane - 2019$Posted POS Document",
+                      b["Zvishavane"].get("posted_table_alts", []))
+        for name, old in (("Chipinge Hardware", "N RICHARDS CHINGE HW - 2019$Posted POS Document"),
+                          ("Chipinge Wholesale", "N RICHARDS CHINGE WS - 2024$Posted POS Document")):
+            self.assertIn(old, b[name].get("posted_table_alts", []))
 
     def test_reason_does_not_claim_a_scan_is_running(self):
         """A selected day must not be described as 'scanning' - no scan was started."""
@@ -338,5 +353,77 @@ class T(unittest.TestCase):
         self.assertEqual(res["Status"], "STOP")
         self.assertFalse(res["Valid"])
         self.assertEqual(s.calls, 1)             # must not start the follow-up request
+
+    def test_verify_receipt_never_accepts_ambiguous_pages(self):
+        class Resp:
+            def __init__(self, text): self.text = text
+        class S:
+            def __init__(self, text): self.text = text
+            def get(self, url, **kw): return Resp(self.text)
+        cases = [
+            ("INVOICE IS INVALID", "FAIL", False),
+            ("Receipt NOT FOUND. Enter a valid receipt number", "FAIL", False),
+            ("VALIDATION ERRORS: receipt was not submitted", "FAIL", False),
+            ("INVOICE IS VALID", "PASS", True),
+            ("INVOICE IS VALID. If you believe it is invalid, contact support", "PASS", True),
+        ]
+        for text, status, valid in cases:
+            with self.subTest(text=text):
+                r = core.verify_receipt(S(text), "https://fdms.zimra.co.zw/abc")
+                self.assertEqual(r["Status"], status)
+                self.assertEqual(r["Valid"], valid)
+
+    def _session_with_posted_tables(self, db, primary, alts):
+        install(db)
+        st = Settings(Path("/nonexistent/settings.json"))
+        st.update(sql_user="u", sql_password="p")
+        cfg = dict(CFG, posted_table=primary, posted_table_alts=alts)
+        return BranchSession("X", cfg, st)
+
+    def test_export_check_uses_alternate_posted_table(self):
+        db = FakeDB({
+            "NEW$Posted POS Document": {"cols": ["FDMS Fiscal Day No_", "FDMS QR Code"], "rows": []},
+            "OLD$Posted POS Document": {"cols": ["FDMS Fiscal Day No_", "FDMS QR Code",
+                                                  "FDMS Exported to Zimra"], "rows": []},
+        }, exports={("OLD$Posted POS Document", "7"): (10, 0, 10)})
+        s = self._session_with_posted_tables(db, "NEW$Posted POS Document", ["OLD$Posted POS Document"])
+        res = s.check_zimra_export("7")
+        self.assertTrue(res["checked"])
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["not_exported"], 10)
+        self.assertEqual(res["table"], "OLD$Posted POS Document")
+
+    def test_export_check_blocks_even_one_unsubmitted_invoice(self):
+        db = FakeDB({"X$Posted POS Document": {"cols": ["FDMS Fiscal Day No_", "FDMS Exported to Zimra"], "rows": []}},
+                    exports={("X$Posted POS Document", "7"): (10, 9, 0)})
+        s = self._session_with_posted_tables(db, "X$Posted POS Document", [])
+        res = s.check_zimra_export("7")
+        self.assertTrue(res["checked"])
+        self.assertFalse(res["ok"])           # 9 of 10 exported is NOT enough
+        self.assertEqual(res["not_exported"], 1)
+
+    def test_export_check_finds_data_in_historical_table_when_primary_is_empty(self):
+        cols = ["FDMS Fiscal Day No_", "FDMS QR Code", "FDMS Exported to Zimra"]
+        db = FakeDB({"NEW$Posted POS Document": {"cols": cols, "rows": []},
+                     "OLD$Posted POS Document": {"cols": cols, "rows": []}},
+                    exports={("OLD$Posted POS Document", "7"): (3, 0, 3)})
+        s = self._session_with_posted_tables(db, "NEW$Posted POS Document", ["OLD$Posted POS Document"])
+        res = s.check_zimra_export("7")
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["table"], "OLD$Posted POS Document")
+        self.assertEqual(s.posted_table, "OLD$Posted POS Document")  # QR reads follow the data
+
+    def test_posted_table_falls_back_to_historical_name(self):
+        db = FakeDB({"OLD$Posted POS Document": {"cols": ["FDMS QR Code"], "rows": []}})
+        s = self._session_with_posted_tables(db, "NEW$Posted POS Document", ["OLD$Posted POS Document"])
+        s.connect()
+        self.assertEqual(s.posted_table, "OLD$Posted POS Document")
+
+    def test_export_check_reports_unverifiable_instead_of_silently_passing(self):
+        db = FakeDB({"X$Posted POS Document": {"cols": ["FDMS Fiscal Day No_"], "rows": []}})
+        s = self._session_with_posted_tables(db, "X$Posted POS Document", [])
+        res = s.check_zimra_export("7")
+        self.assertFalse(res["checked"])
+        self.assertIn("FDMS Exported to Zimra", res["error"])
 
 if __name__ == "__main__": unittest.main(verbosity=1)

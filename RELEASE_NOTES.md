@@ -7,12 +7,19 @@ Rebuilt from the v4.2.0 codebase that was working, with the outstanding fixes ap
 ## What changed
 
 ### Configuration (verified table names)
-- **Zvishavane** — company table `N Richards Zvishavane - 2019$Company Information` and posted POS table `N Richards Zvishavane - 2019$Posted POS Document`. Fiscal-day entries use the same `N Richards Zvishavane - 2019` prefix. Database `ZVISH-2019`; the old `TN Richards ...` spelling is kept only as a fallback.
-- **Chipinge Hardware** — database `CHPHW-2019`, and all tables use the confirmed **CHIPINGE** spelling: `N RICHARDS CHIPINGE HW - 2019$Posted POS Document`, `N RICHARDS CHIPINGE HW - 2019$Fiscal Day Entry` and `N RICHARDS CHIPINGE HW - 2019$Company Information`. The old `CHPHW` database and `CHINGE` table spellings are kept only as fallbacks.
-- **Chipinge Wholesale** — database `CHWS-2024`, with the confirmed `N RICHARDS CHIPINGE WS - 2024` prefix for all three tables; `CHINGE` is kept only as a fallback.
+- **Zvishavane** — company table `N Richards Zvishavane - 2019$Company Information` and posted POS table `N Richards Zvishavane - 2019$Posted POS Document`. Fiscal-day entries use the same `N Richards Zvishavane - 2019` prefix. Database `ZVISH-2019`; the old `TN Richards ...` spelling is kept as a `posted_table_alts` / fiscal / company fallback.
+- **Chipinge Hardware** — database `CHPHW-2019`, and all tables use the confirmed **CHIPINGE** spelling: `N RICHARDS CHIPINGE HW - 2019$Posted POS Document`, `N RICHARDS CHIPINGE HW - 2019$Fiscal Day Entry` and `N RICHARDS CHIPINGE HW - 2019$Company Information`. The old `CHPHW` database and `CHINGE` table spellings are kept as fallbacks (including `posted_table_alts`).
+- **Chipinge Wholesale** — database `CHWS-2024`, with the confirmed `N RICHARDS CHIPINGE WS - 2024` prefix for all three tables; `CHINGE` is kept as a fallback, including for the posted POS table.
 
 ### SQL authentication
 - **SQL authentication is requested on every branch switch**, as in v4.1. No SQL username or password is saved to disk, and there is no session-only cache and no "Forget login" setting.
+
+### Submission check and accurate reporting (restored)
+- The **Not submitted to ZIMRA** check is back and can no longer be skipped silently. It reads `[FDMS Exported to Zimra]` from the configured Posted POS table, trying the historical names in `posted_table_alts` when needed.
+- **Strict check:** one unsubmitted invoice is enough to block the scan. Any value other than a positive export flag (`1`, `YES`, `TRUE`, `Y`) counts as not submitted — no more "majority exported" pass.
+- If the flag column cannot be read, the app reports **UNVERIFIED - submission flag unreadable** instead of pretending the day was submitted, and verifies every receipt. The GUI and CLI both enforce this.
+- Receipt classification is strict: negative evidence (`NOT FOUND`, `NOT VALID`, validation errors, invalid receipts) wins over any "VALID" text, so ambiguous pages are reported INVALID, not passed.
+- Excel SUMMARY now records **ZIMRA submission**, **Exported to ZIMRA**, **Not exported** and the **Posted POS table** used, for accurate audit trails.
 
 ### Fixes carried forward
 - **Legacy SQL servers (Jerera `unsupported protocol`)** — the app retries with an older installed ODBC driver when a server cannot speak TLS 1.2, and accepts a per-branch `odbc_driver` override.

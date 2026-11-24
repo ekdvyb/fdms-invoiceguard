@@ -991,6 +991,7 @@ class App:
     def _scan_thread(self, name, day):
         sess = BranchSession(name, self.branches[name], self.settings, lambda m, t="info": self.q.put(("log", (m, t))))
         urls: list[str] = []
+        chk: dict = {}
 
         def stopped_early():
             """A stop during preparation still has to release the UI."""
@@ -1005,6 +1006,8 @@ class App:
             chk = sess.check_zimra_export(day)
             if stopped_early():
                 return
+            if chk and chk.get("checked") is False:
+                self.q.put(("log", ("Submission flag unavailable - verifying every receipt against ZIMRA.", "warn")))
             if chk and chk.get("ok") is False:
                 total = chk.get("not_exported") or chk.get("total") or 0
                 self.q.put(("scan_block", (name, day, total)))
@@ -1071,9 +1074,23 @@ class App:
         aborted = self.abort.is_set()
         try:
             if results:
+                if chk.get("checked"):
+                    submission = "All submitted" if chk.get("ok") else f"NOT SUBMITTED ({chk.get('not_exported')} invoice(s))"
+                    exported = f"{chk.get('exported', 0)} of {chk.get('total', 0)}"
+                    not_exported = str(chk.get("not_exported", 0))
+                else:
+                    submission = "UNVERIFIED - submission flag unreadable"
+                    exported = "unknown"
+                    not_exported = "unknown"
                 meta = {"Fiscal day status": self.selected.label if self.selected else "",
                         "Reconciliation mode": self.selected.recon_label if self.selected else "",
+                        "ZIMRA submission": submission,
+                        "Exported to ZIMRA": exported,
+                        "Not exported": not_exported,
+                        "Posted POS table": chk.get("table") or sess.posted_table,
                         "Scan stopped early": "YES" if aborted else "no"}
+                if not chk.get("checked") and chk.get("error"):
+                    meta["Submission check error"] = chk["error"]
                 core.write_report(Path(self.output_file), name, day, results, meta)
         except Exception as e:  # noqa: BLE001
             self.q.put(("scan_fail", f"Could not save the report: {e}"))

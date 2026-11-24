@@ -46,6 +46,7 @@
     "db_alts": ["CHPHW"],
     "ip": "10.10.58.2",
     "posted_table": "N RICHARDS CHIPINGE HW - 2019$Posted POS Document",
+    "posted_table_alts": ["N RICHARDS CHINGE HW - 2019$Posted POS Document"],
     "fiscal_table": "N RICHARDS CHIPINGE HW - 2019$Fiscal Day Entry",
     "fiscal_table_alts": [
       "N RICHARDS CHINGE HW - 2019$Fiscal Day Entry"
@@ -60,6 +61,7 @@
     "db_alts": ["CHIPWS-2024"],
     "ip": "10.10.101.2",
     "posted_table": "N RICHARDS CHIPINGE WS - 2024$Posted POS Document",
+    "posted_table_alts": ["N RICHARDS CHINGE WS - 2024$Posted POS Document"],
     "fiscal_table": "N RICHARDS CHIPINGE WS - 2024$Fiscal Day Entry",
     "fiscal_table_alts": [
       "N RICHARDS CHINGE WS - 2024$Fiscal Day Entry"
@@ -213,6 +215,7 @@
     "db": "ZVISH-2019",
     "ip": "10.10.157.2",
     "posted_table": "N Richards Zvishavane - 2019$Posted POS Document",
+    "posted_table_alts": ["TN Richards Zvishavane - 2019$Posted POS Document"],
     "fiscal_table": "N Richards Zvishavane - 2019$Fiscal Day Entry",
     "fiscal_table_alts": ["TN Richards Zvishavane - 2019$Fiscal Day Entry"],
     "company_table": "N Richards Zvishavane - 2019$Company Information",

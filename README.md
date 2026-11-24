@@ -40,8 +40,8 @@ a failed day whose mode is auto is highlighted as **Auto · failed**.
 `app/branches.json` merges your three sources: 29 branches, IP, database, posted-documents table, fiscal-day-entry table. All 29 IPs agree between the old app and the spreadsheet. A few entries needed correcting and are kept as fallbacks, and the app also auto-discovers any `*$Fiscal Day Entry` table in the database if a name is wrong:
 
 * Chipinge Hardware: the database is `CHPHW-2019`; the old `CHPHW` name is only a fallback. Chipinge Wholesale uses `CHWS-2024`, with `CHIPWS-2024` only as a fallback.
-* Chipinge table names use the confirmed **CHIPINGE** spelling (e.g. `N RICHARDS CHIPINGE HW - 2019$Posted POS Document`). The old `CHINGE` spelling is kept only as a fallback for fiscal/company tables. The branch names are **Chipinge Hardware** and **Chipinge Wholesale**.
-* Zvishavane: the canonical tables use `N Richards Zvishavane - 2019` (company, posted POS and fiscal-day entries). The `TN Richards Zvishavane - 2019` spelling is kept only as a fallback.
+* Chipinge table names use the confirmed **CHIPINGE** spelling (e.g. `N RICHARDS CHIPINGE HW - 2019$Posted POS Document`). The old `CHINGE` spelling is kept as a `posted_table_alts` / fiscal / company fallback, so QR reads and the submission check still work if the database uses the older name. The branch names are **Chipinge Hardware** and **Chipinge Wholesale**.
+* Zvishavane: the canonical tables use `N Richards Zvishavane - 2019` (company, posted POS and fiscal-day entries). The `TN Richards Zvishavane - 2019` spelling is kept as a `posted_table_alts` / fiscal / company fallback.
 
 Branch overrides: put a `branches.json` in the app's config folder (`%APPDATA%\FDMS_InvoiceGuard` or `~/.config/fdms-invoiceguard`) and it wins over the bundled one.
 
@@ -70,6 +70,11 @@ Each branch also has a `$Company Information` table (`company_table` in `branche
 * Switching branches while a scan is running is blocked with an inline message rather than a modal popup.
 
 SQL authentication is requested on **every branch switch** (the v4.1 behaviour). The username and password are used for that connection only — they are never cached or written to `settings.json`.
+
+### Submission check and report accuracy
+Before reading QR codes, the app reads `[FDMS Exported to Zimra]` from the branch's Posted POS Document table (using `posted_table_alts` if the configured name does not exist). **Every invoice that is not positively flagged as exported counts as not submitted** — even a single one blocks the scan with a *Not submitted to ZIMRA* dialog, in both the GUI and the CLI. If the flag column cannot be read at all, the app says so instead of silently assuming the day was submitted, and still verifies every receipt. The Excel report's SUMMARY records **ZIMRA submission**, **Exported to ZIMRA**, **Not exported** and the **Posted POS table** used.
+
+Receipt classification is strict: `NOT FOUND`, `NOT VALID`, validation errors and invalid receipts are failures before any positive match is considered; `INVOICE IS VALID` is the only unambiguous pass. Ambiguous or "valid-looking" error pages can never be counted as valid.
 
 ## Fiscal Day Status values
 The status text is recognised by meaning: anything containing *fail* = failed close, *initiat/closing/pending* = closing, *clos* = closed, *open* = open (this covers `FiscalDayCloseFailed`, `Close Day Failed`, etc.). If the column holds **numbers** (a NAV option field) the app asks you once what each number means and remembers it (Settings → status mapping). Columns are found by name (`Fiscal Day No_`, `Fiscal Day Status`, `Entry No_`, `...Open/Close Date/Time`). If your column names differ, set overrides under `columns` in settings.
