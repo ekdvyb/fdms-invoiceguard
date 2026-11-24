@@ -1,5 +1,5 @@
 """
-FDMS InvoiceGuard - shared core (used by the desktop app AND the dashboard collector)
+FDMS InvoiceGuard - shared core (used by the desktop app and the CLI)
 
 Developer: ZEROBUG INC
 
@@ -18,12 +18,13 @@ import json
 import os
 import re
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
 APP_NAME = "FDMS InvoiceGuard"
-APP_VERSION = "v4.2.0"
+APP_VERSION = "v4.2.1"
 DEVELOPER = "ZEROBUG INC"
 SLUG = "fdms-invoiceguard"
 
@@ -84,6 +85,7 @@ DEFAULT_SETTINGS = {
     "history_days": 5,        # fiscal days shown in the timeline
     "search_depth": 2000,     # fiscal-day-entry rows scanned when hunting for a failed day
     "auto_scan": False,       # start scanning immediately after the day is detected
+    "session_login": True,    # remember the SQL login in memory only, for fast branch switching
     "zimra_down_since": 0.0,  # epoch seconds of the last ZIMRA ONLINE -> OFFLINE transition
     "last_branch": "",
     "status_map": {},         # raw status value (str) -> OPEN|CLOSING|CLOSED|FAILED  (for numeric option fields)
@@ -271,20 +273,22 @@ def decide_target(days: list[FiscalDay], recent_n: int = 5) -> Decision:
     in_recent = failed is not None and days.index(failed) < recent_n
 
     if cur.state == FAILED:
-        return Decision(cur, cur, f"Fiscal day {cur.day_no} (the latest) failed to close - scanning it.")
+        return Decision(cur, cur, f"Fiscal day {cur.day_no} (the latest) failed to close - selected for verification. "
+                                  "Press SCAN when you are ready.")
     if cur.state in (OPEN, CLOSING):
         head = f"Fiscal day {cur.day_no} is still {STATE_LABEL[cur.state].lower()}"
         if failed:
             where = "" if in_recent else " (older than the last %d days)" % recent_n
-            return Decision(failed, cur, f"{head}. The last close-failed day is {failed.day_no}{where} - scanning it.",
+            return Decision(failed, cur, f"{head}. The last close-failed day is {failed.day_no}{where} - "
+                                         "selected for verification. Press SCAN when you are ready.",
                             found_in_recent=in_recent)
         return Decision(None, cur, f"{head}, and no close-failed day exists in the history searched.", level="none")
     # CLOSED / UNKNOWN
     if failed:
         where = "" if in_recent else " (older than the last %d days)" % recent_n
         return Decision(failed, cur, f"Latest day {cur.day_no} is {STATE_LABEL[cur.state].lower()}. "
-                        f"Most recent close-failed day is {failed.day_no}{where} - scanning it.",
-                        found_in_recent=in_recent)
+                        f"Most recent close-failed day is {failed.day_no}{where} - selected for verification. "
+                        f"Press SCAN when you are ready.", found_in_recent=in_recent)
     unk = " Status values were not recognised - check Settings > Status mapping." if cur.state == UNKNOWN else ""
     return Decision(None, cur, f"No close-failed day found in the history searched.{unk}", level="none")
 
@@ -305,12 +309,24 @@ def offline_flag(value) -> bool:
     return str(value).strip().lower() in ("1", "true", "yes", "y", "offline")
 
 
-def pick_driver() -> str:
+ODBC_PREFERENCE = ("ODBC Driver 18 for SQL Server", "ODBC Driver 17 for SQL Server",
+                   "ODBC Driver 13 for SQL Server", "SQL Server Native Client 11.0", "SQL Server")
+
+# OpenSSL 3 / SChannel wording for a TLS version or cipher mismatch.
+_TLS_MARKERS = ("unsupported protocol", "ssl provider", "ssl routines", "ssl_connect",
+                "wrong version number", "unknown protocol", "tls", "certificate verify failed")
+
+
+def is_tls_error(err) -> bool:
+    s = str(err).lower()
+    return any(m in s for m in _TLS_MARKERS)
+
+
+def pick_driver(prefer: str | None = None) -> str:
     import pyodbc
     have = pyodbc.drivers()
-    for pref in ("ODBC Driver 18 for SQL Server", "ODBC Driver 17 for SQL Server",
-                 "ODBC Driver 13 for SQL Server", "SQL Server Native Client 11.0", "SQL Server"):
-        if pref in have:
+    for pref in ([prefer] if prefer else []) + list(ODBC_PREFERENCE):
+        if pref and pref in have:
             return pref
     for d in have:
         if "sql server" in d.lower():
@@ -417,8 +433,8 @@ class BranchSession:
         self._offline_col: Optional[str] = None
 
     # -- connection -------------------------------------------------------
-    def _conn_str(self, db: str) -> str:
-        drv = pick_driver()
+    def _conn_str(self, db: str, drv: str | None = None) -> str:
+        drv = drv or pick_driver(self.cfg.get("odbc_driver"))
         pwd = str(self.settings["sql_password"]).replace("}", "}}")
         s = (f"DRIVER={{{drv}}};SERVER={self.cfg['ip']};DATABASE={db};"
              f"UID={self.settings['sql_user']};PWD={{{pwd}}};")
@@ -426,31 +442,60 @@ class BranchSession:
             s += "Encrypt=no;TrustServerCertificate=yes;"
         return s
 
+    def _driver_candidates(self) -> list[str]:
+        """Preferred driver first; older installed drivers as TLS fallbacks."""
+        import pyodbc
+        prefer = self.cfg.get("odbc_driver")
+        if prefer:
+            return [pick_driver(prefer)]
+        have = set(pyodbc.drivers())
+        primary = pick_driver()
+        ordered = [primary]
+        ordered += [p for p in ODBC_PREFERENCE if p in have and p != primary]
+        ordered += [d for d in have if "sql server" in d.lower() and d not in ordered]
+        return ordered
+
     def connect(self):
         import pyodbc
         if self.conn is not None:
             return self.conn
         last = None
+        drivers = self._driver_candidates()
         for db in [self.cfg["db"]] + list(self.cfg.get("db_alts", [])):
-            try:
-                c = pyodbc.connect(self._conn_str(db), timeout=15, autocommit=True)
-                c.timeout = int(self.settings["query_timeout"])
-                cur = c.cursor()
-                # never take or wait on locks in the branch's live POS database
-                cur.execute("SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED; SET LOCK_TIMEOUT 5000;")
-                self.conn, self.db = c, db
-                if db != self.cfg["db"]:
-                    self.log(f"Database '{self.cfg['db']}' not found - using '{db}'.", "warn")
-                return c
-            except Exception as e:  # noqa: BLE001
-                last = e
+            for i, drv in enumerate(drivers):
+                try:
+                    c = pyodbc.connect(self._conn_str(db, drv), timeout=15, autocommit=True)
+                    c.timeout = int(self.settings["query_timeout"])
+                    cur = c.cursor()
+                    # never take or wait on locks in the branch's live POS database
+                    cur.execute("SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED; SET LOCK_TIMEOUT 5000;")
+                    self.conn, self.db = c, db
+                    if db != self.cfg["db"]:
+                        self.log(f"Database '{self.cfg['db']}' not found - using '{db}'.", "warn")
+                    if drv != drivers[0]:
+                        self.log(f"Connected with '{drv}': '{drivers[0]}' could not negotiate TLS "
+                                 "with this server.", "warn")
+                    return c
+                except Exception as e:  # noqa: BLE001
+                    last = e
+                    # A TLS handshake failure is worth retrying with an older
+                    # driver (18 requires TLS 1.2; some branches run older SQL).
+                    if is_tls_error(e) and i + 1 < len(drivers):
+                        continue
+                    break
         raise BranchError(self.safe(last))
 
     def safe(self, err) -> str:
         args = getattr(err, "args", ())
         base = args[1] if len(args) == 2 and isinstance(args[1], str) else err   # pyodbc: (sqlstate, message)
         s = _clean_err(base, (self.settings["sql_password"],))
-        return s.replace(self.cfg["ip"], "[server]")
+        s = s.replace(self.cfg["ip"], "[server]")
+        if is_tls_error(s):
+            s += ("\n\n[TLS guidance] This server could not negotiate TLS with the installed ODBC driver. "
+                  "ODBC Driver 18 requires TLS 1.2. Fix the server's TLS settings, install "
+                  "'ODBC Driver 17 for SQL Server' (the app will then retry automatically), or set "
+                  "\"odbc_driver\" for this branch in branches.json to a driver installed here.")
+        return s
 
     def close(self):
         try:
@@ -703,16 +748,46 @@ def ping_zimra(session=None, timeout: float = 8.0) -> dict:
                 pass
 
 
-def verify_receipt(session, raw_url: str, retries: int = 1) -> dict:
+def verify_receipt(session, raw_url: str, retries: int = 1, stop=None, pause=None, timeout: int = 10) -> dict:
+    """Verify one receipt.
+
+    ``stop`` and ``pause`` are optional threading.Events. ``stop`` cancels the
+    check between requests; ``pause`` suspends it between requests. Both are
+    keyword-only in practice so the CLI and tests keep using the simple form.
+    """
     url = normalise_url(raw_url)
     code = url.rstrip("/").split("/")[-1]
     status, detail, doc_type, valid = "FAIL", "Invalid/Unverified", "INVOICE", False
+
+    def stopped():
+        return stop is not None and stop.is_set()
+
+    def wait_while_paused():
+        while pause is not None and pause.is_set() and not stopped():
+            time.sleep(0.15)
+
+    def cancelled():
+        return {"URL": url, "Status": "STOP", "Detail": "Stopped by user", "Type": doc_type, "Valid": False}
+
     for attempt in range(retries + 1):
+        if stopped():
+            return cancelled()
+        wait_while_paused()
+        if stopped():
+            return cancelled()
         try:
-            r = session.get(f"https://fdms.zimra.co.zw/Receipt/VerifyReceipt?code={code}", timeout=10, allow_redirects=True)
+            r = session.get(f"https://fdms.zimra.co.zw/Receipt/VerifyReceipt?code={code}",
+                            timeout=timeout, allow_redirects=True)
+            if stopped():
+                return cancelled()
             text = r.text
             if "VALID" not in text.upper() and "INVOICE" not in text.upper():
-                text = session.get(url, timeout=10, allow_redirects=True).text
+                wait_while_paused()
+                if stopped():
+                    return cancelled()
+                text = session.get(url, timeout=timeout, allow_redirects=True).text
+            if stopped():
+                return cancelled()
             up = text.upper()
             if "CREDIT NOTE" in up or "DEBIT NOTE" in up:
                 doc_type = "NOTE"

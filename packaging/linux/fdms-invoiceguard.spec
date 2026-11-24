@@ -1,6 +1,6 @@
 Name:           fdms-invoiceguard
-Version:        %{?ver}%{!?ver:4.2.0}
-Release:        3%{?dist}
+Version:        %{?ver}%{!?ver:4.2.1}
+Release:        1%{?dist}
 Summary:        FDMS InvoiceGuard - fiscal day invoice validator
 License:        Proprietary
 URL:            https://zerobug.invalid
@@ -65,6 +65,19 @@ fi
 /usr/share/doc/fdms-invoiceguard
 
 %changelog
+* Tue Nov 24 2026 ZEROBUG INC <support@zerobug.invalid> - 4.2.1-1
+- Fix the Zvishavane Company Information table config; accept both the
+  TN Richards and N Richards table names via an automatic fallback.
+- Responsive desktop UI: reflowing day cards, collapsible branch rail,
+  scalable fonts, F11 full screen, smoother branch switching with one
+  SQL connection and a session-only login.
+- Stop and Pause now act immediately: queued receipts are cancelled, stop is
+  checked between ZIMRA requests, and a partial report is saved on stop.
+- The fiscal-day banner no longer claims a scan is running when the day was
+  only selected for verification.
+- The XAMPP dashboard and collector were removed; this is a desktop-only
+  release. Assets include the source zip and SHA256SUMS.
+
 * Mon Nov 23 2026 ZEROBUG INC <support@zerobug.invalid> - 4.2.0-1
 - Live ZIMRA availability indicator: red warning with down-time, invoice
   checking blocked while fdms.zimra.co.zw is offline.

@@ -14,7 +14,7 @@ import time
 import webbrowser
 from pathlib import Path
 import tkinter as tk
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from tkinter import filedialog, messagebox, ttk
 from tkinter import font as tkfont
 
@@ -24,16 +24,24 @@ from fdms_core import (APP_NAME, APP_VERSION, CLOSED, CLOSING, FAILED, OPEN, UNK
                        Decision, FiscalDay, Settings)
 
 # ── design tokens ────────────────────────────────────────────────────────
-C_BG, C_SIDE, C_PANEL, C_CARD = "#0E1116", "#12161D", "#161B22", "#1C2230"
-C_BORDER, C_HOVER = "#2A3140", "#242C3B"
-C_ACCENT, C_ACCENT_D = "#3B82F6", "#2563EB"
-C_OK, C_BAD, C_WARN, C_INFO = "#22C55E", "#EF4444", "#F59E0B", "#38BDF8"
-C_TEXT, C_SUB, C_MUTED = "#E6EAF2", "#9AA4B5", "#667085"
+# Calibrated for readable contrast on a dark surface, including when the
+# window is small or the app is scaled up on a high-DPI display.
+C_BG, C_SIDE, C_PANEL, C_CARD = "#0B0F15", "#111721", "#161E29", "#1C2532"
+C_BORDER, C_HOVER = "#2E394B", "#263244"
+C_ACCENT, C_ACCENT_D = "#4C8DFF", "#2F6BED"
+C_OK, C_BAD, C_WARN, C_INFO = "#34D399", "#FB7185", "#FBBF24", "#38BDF8"
+C_TEXT, C_SUB, C_MUTED = "#F4F7FB", "#B6C2D2", "#8E9BAE"
 STATE_COLOR = {OPEN: C_INFO, CLOSING: C_WARN, CLOSED: C_OK, FAILED: C_BAD, UNKNOWN: C_MUTED}
 RECON_COLOR = {RECON_AUTO: C_ACCENT, RECON_MANUAL: C_SUB, RECON_AUTO_FAILED: C_BAD, RECON_UNKNOWN: C_MUTED}
-TINT = {"ok": "#10243F", "warn": "#3A2A0B", "none": "#1C2230", "err": "#3B1416"}
-TINT_FG = {"ok": "#BBD7FF", "warn": "#FCD9A0", "none": C_SUB, "err": "#FFB4B4"}
+TINT = {"ok": "#102A45", "warn": "#3A2A0B", "none": "#1C2532", "err": "#3B1518"}
+TINT_FG = {"ok": "#C6E2FF", "warn": "#FFE0A8", "none": C_SUB, "err": "#FFC4C4"}
+
+# Layout limits: the UI reflows instead of forcing a huge minimum window.
+MIN_W, MIN_H = 740, 520
+SIDE_W, SIDE_W_NARROW = 268, 194
+NARROW_W, COMPACT_W = 1040, 900
 ZIMRA_CHECK_MS = 60_000          # refresh the live ZIMRA indicator every minute
+PUMP_MS, PUMP_MS_HIDDEN = 120, 400
 
 
 def fmt_dt(d):
@@ -62,10 +70,16 @@ class App:
         fams = set(tkfont.families())
         self.ff = next((f for f in ("Segoe UI", "Inter", "Cantarell", "Noto Sans", "DejaVu Sans") if f in fams), "TkDefaultFont")
         self.fm = next((f for f in ("Cascadia Mono", "Consolas", "DejaVu Sans Mono", "Liberation Mono") if f in fams), "TkFixedFont")
+        self._fonts: dict = {}
+        self._font_base: dict = {}
 
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        w = min(1240, max(MIN_W, sw - 180))
+        h = min(840, max(MIN_H, sh - 150))
+        self.ui_scale = min(1.1, max(0.84, w / 1200))
         root.title(f"{APP_NAME} {APP_VERSION}")
-        root.geometry("1120x760")
-        root.minsize(1000, 680)
+        root.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 3)}")
+        root.minsize(MIN_W, MIN_H)
         root.configure(bg=C_BG)
         self._set_icon()
 
@@ -91,11 +105,29 @@ class App:
         self.company_gen = 0
         self.company_busy = False
 
+        # responsive / interaction state
+        self.side_visible = True
+        self._side_override: bool | None = None   # None = follow window width
+        self.card_cols = 5
+        self._top_mode = "wide"
+        self._configure_job: str | None = None
+        self._nav_key = False
+        self._nav_job: str | None = None
+        self._session_creds: tuple[str, str] | None = None
+        self._switching = False
+        self._pulse_job: str | None = None
+        self._fullscreen_geom: str | None = None
+        self._closing = False
+
         self._style()
         self._build()
+        self.root.bind("<Configure>", self._on_configure)
+        self.root.bind("<F11>", self.toggle_fullscreen)
+        self.root.bind("<Escape>", self._exit_fullscreen)
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.root.after(120, self._pump)
         self.root.after(250, self.check_zimra)
-        # Credentials prompted per branch selection
+        # Credentials are kept in memory for the session only (never on disk).
 
     # ── setup ────────────────────────────────────────────────────────────
     def _set_icon(self):
@@ -109,7 +141,31 @@ class App:
             pass
 
     def F(self, size=10, bold=False):
-        return (self.ff, size, "bold" if bold else "normal")
+        """Cached scalable font. All widgets share these so one resize updates everything."""
+        key = (int(size), bool(bold))
+        f = self._fonts.get(key)
+        if f is None:
+            f = tkfont.Font(family=self.ff, size=max(7, round(size * self.ui_scale)),
+                            weight="bold" if bold else "normal")
+            self._fonts[key] = f
+            self._font_base[key] = int(size)
+        return f
+
+    def FM(self, size=9):
+        key = ("mono", int(size))
+        f = self._fonts.get(key)
+        if f is None:
+            f = tkfont.Font(family=self.fm, size=max(7, round(size * self.ui_scale)))
+            self._fonts[key] = f
+            self._font_base[key] = int(size)
+        return f
+
+    def _apply_scale(self, scale):
+        if abs(scale - self.ui_scale) < 0.02:
+            return
+        self.ui_scale = scale
+        for key, f in self._fonts.items():
+            f.configure(size=max(7, round(self._font_base[key] * scale)))
 
     def _style(self):
         s = ttk.Style()
@@ -138,9 +194,13 @@ class App:
 
     # ── layout ───────────────────────────────────────────────────────────
     def _build(self):
-        side = tk.Frame(self.root, bg=C_SIDE, width=270)
+        # Thin accent rail makes the window feel anchored at any size.
+        tk.Frame(self.root, bg=C_ACCENT, height=3).pack(side="top", fill="x")
+
+        side = tk.Frame(self.root, bg=C_SIDE, width=SIDE_W)
         side.pack(side="left", fill="y")
         side.pack_propagate(False)
+        self.side = side
 
         head = tk.Frame(side, bg=C_SIDE)
         head.pack(fill="x", padx=18, pady=(20, 6))
@@ -160,7 +220,7 @@ class App:
                        font=self.F(10), highlightthickness=1, highlightbackground=C_BORDER, highlightcolor=C_ACCENT)
         ent.pack(fill="x", padx=18, ipady=7)
         ent.bind("<Return>", lambda e: self._pick_first())
-        ent.bind("<Down>", lambda e: (self.lb.focus_set(), self.lb.selection_set(0)))
+        ent.bind("<Down>", lambda e: (self._key_nav(), self.lb.focus_set(), self.lb.selection_set(0)))
         self.ent_search = ent
 
         lbf = tk.Frame(side, bg=C_SIDE)
@@ -173,6 +233,15 @@ class App:
         sb.pack(side="right", fill="y")
         self.lb.pack(side="left", fill="both", expand=True)
         self.lb.bind("<<ListboxSelect>>", self._on_pick)
+        self.lb.bind("<Up>", self._key_nav)
+        self.lb.bind("<Down>", self._key_nav)
+        self.lb.bind("<Prior>", self._key_nav)
+        self.lb.bind("<Next>", self._key_nav)
+        self.lb.bind("<Return>", self._pick_current)
+        self.lb.bind("<Double-1>", self._pick_current)
+        tk.Label(side, text="Click or press Enter to open · typing filters the list",
+                 font=self.F(8), bg=C_SIDE, fg=C_MUTED, wraplength=SIDE_W - 40,
+                 justify="left").pack(fill="x", padx=18, pady=(0, 6))
         self.names = sorted(self.branches)
         self._filter_branches()
 
@@ -181,26 +250,41 @@ class App:
         self.btn(foot, "⚙  Settings", self.open_settings).pack(fill="x")
         tk.Label(foot, text=f"{core.DEVELOPER}", font=self.F(8), bg=C_SIDE, fg=C_MUTED).pack(pady=(10, 0))
 
-        tk.Frame(self.root, bg=C_BORDER, width=1).pack(side="left", fill="y")
+        self.divider = tk.Frame(self.root, bg=C_BORDER, width=1)
+        self.divider.pack(side="left", fill="y")
 
         # main column
         main = tk.Frame(self.root, bg=C_BG)
         main.pack(side="left", fill="both", expand=True)
 
-        top = tk.Frame(main, bg=C_BG)
-        top.pack(fill="x", padx=26, pady=(22, 0))
+        topwrap = tk.Frame(main, bg=C_BG)
+        topwrap.pack(fill="x", padx=26, pady=(18, 0))
+        self.topwrap = topwrap
+        top = tk.Frame(topwrap, bg=C_BG)
+        top.pack(side="left", fill="x", expand=True)
+        self.top = top
+        self.btn_side = self.btn(top, "☰", self.toggle_sidebar, "ghost")
+        self.btn_side.pack(side="left", padx=(0, 12))
+        self.btn_side.config(width=3)
         self.lbl_title = tk.Label(top, text="Select a branch", font=self.F(22, True), bg=C_BG, fg=C_TEXT)
         self.lbl_title.pack(side="left")
         self.chip = tk.Label(top, text="", font=self.F(9, True), bg=C_BG, fg=C_MUTED, padx=10, pady=3)
-        self.chip.pack(side="left", padx=14)
-        self.btn_refresh = self.btn(top, "↻  Re-check", self.refresh)
+        self.chip.pack(side="left", padx=(14, 0))
+
+        actions = tk.Frame(topwrap, bg=C_BG)
+        actions.pack(side="right")
+        self.actions = actions
+        self.btn_refresh = self.btn(actions, "↻  Re-check", self.refresh)
         self.btn_refresh.pack(side="right")
         self.btn_refresh.config(state="disabled")
-        self.btn_company = self.btn(top, "  Set branch OFFLINE  ", self.toggle_company_offline, "warn")
+        self.btn_company = self.btn(actions, "  Set branch OFFLINE  ", self.toggle_company_offline, "warn")
         self.btn_company.pack(side="right", padx=(0, 10))
         self.btn_company.config(state="disabled")
-        self.lbl_company = tk.Label(top, text="", font=self.F(9, True), bg=C_BG, fg=C_MUTED)
+        self.lbl_company = tk.Label(actions, text="", font=self.F(9, True), bg=C_BG, fg=C_MUTED)
         self.lbl_company.pack(side="right", padx=(0, 12))
+        self.btn_full = self.btn(actions, "⛶", self.toggle_fullscreen, "ghost")
+        self.btn_full.config(width=3)
+        self.btn_full.pack(side="right", padx=(0, 10))
 
         # Live ZIMRA availability - red when the portal is down, with down-time.
         zf = tk.Frame(main, bg=C_CARD, highlightbackground=C_BORDER, highlightthickness=1)
@@ -209,7 +293,7 @@ class App:
         self.zdot = tk.Label(zf, text="●", font=self.F(14, True), bg=C_CARD, fg=C_MUTED, width=2)
         self.zdot.pack(side="left", padx=(12, 2), pady=7)
         self.zlbl = tk.Label(zf, text="ZIMRA fdms.zimra.co.zw · checking…", font=self.F(9, True), bg=C_CARD,
-                             fg=C_SUB, anchor="w")
+                             fg=C_SUB, anchor="w", wraplength=620, justify="left")
         self.zlbl.pack(side="left", fill="x", expand=True, pady=7)
         self.ztime = tk.Label(zf, text="", font=self.F(9), bg=C_CARD, fg=C_MUTED, anchor="e")
         self.ztime.pack(side="left", padx=10)
@@ -223,13 +307,11 @@ class App:
                                    fg=TINT_FG["none"], anchor="w", justify="left", wraplength=760, padx=16, pady=12)
         self.lbl_banner.pack(fill="x")
 
-        tk.Label(main, text="RECENT FISCAL DAYS  ·  click a day to scan it instead", font=self.F(8, True), bg=C_BG,
+        tk.Label(main, text="FISCAL DAY HISTORY  ·  click any day to scan it instead", font=self.F(8, True), bg=C_BG,
                  fg=C_MUTED).pack(anchor="w", padx=26, pady=(16, 6))
         self.timeline = tk.Frame(main, bg=C_BG, height=150)
         self.timeline.pack(fill="x", padx=26)
         self.timeline.pack_propagate(False)
-        for i in range(5):
-            self.timeline.columnconfigure(i, weight=1, uniform="d")
         self._render_cards()
 
         act = tk.Frame(main, bg=C_BG)
@@ -261,7 +343,7 @@ class App:
             inner.pack(side="left", padx=14, pady=10)
             tk.Label(inner, text=lab.upper(), font=self.F(8, True), bg=C_CARD, fg=C_SUB).pack(anchor="w")
             tk.Label(inner, textvariable=var, font=self.F(24, True), bg=C_CARD, fg=C_TEXT).pack(anchor="w")
-        self.lbl_time = tk.Label(stats, text="00:00", font=(self.fm, 13), bg=C_BG, fg=C_SUB)
+        self.lbl_time = tk.Label(stats, text="00:00", font=self.FM(13), bg=C_BG, fg=C_SUB)
         self.lbl_time.grid(row=0, column=3, padx=(16, 0))
 
         pr = tk.Frame(main, bg=C_BG)
@@ -275,7 +357,7 @@ class App:
         nb.pack(fill="both", expand=True, padx=26, pady=(14, 22))
         logf = tk.Frame(nb, bg=C_BG)
         nb.add(logf, text="Activity")
-        self.log = tk.Text(logf, bg=C_BG, fg=C_SUB, font=(self.fm, 9), relief="flat", state="disabled", wrap="word",
+        self.log = tk.Text(logf, bg=C_BG, fg=C_SUB, font=self.FM(9), relief="flat", state="disabled", wrap="word",
                            padx=12, pady=8, highlightthickness=0)
         self.log.pack(fill="both", expand=True)
         for tag, col in (("info", C_SUB), ("ok", C_OK), ("err", C_BAD), ("warn", C_WARN), ("dim", C_MUTED)):
@@ -295,8 +377,116 @@ class App:
         self.tree.bind("<Control-c>", self._copy_selected)
         self.tree.bind("<Double-1>", lambda e: self._open_row())
         self.log_w(f"{APP_NAME} {APP_VERSION} ready.", "dim")
+        tk.Label(main, text="F11  full screen   ·   Esc  exit full screen   ·   Ctrl+C  copy failed invoices",
+                 font=self.F(8), bg=C_BG, fg=C_MUTED).pack(anchor="w", padx=26, pady=(0, 10))
+
+    # ── responsive layout ────────────────────────────────────────────────
+    def _on_configure(self, event=None):
+        """Debounced: window managers fire Configure rapidly during a drag."""
+        if event is not None and event.widget is not self.root:
+            return
+        if self._configure_job:
+            try:
+                self.root.after_cancel(self._configure_job)
+            except tk.TclError:
+                pass
+        self._configure_job = self.root.after(110, self._apply_layout)
+
+    def _apply_layout(self):
+        self._configure_job = None
+        if self._closing or not self.root.winfo_exists():
+            return
+        width = max(self.root.winfo_width(), MIN_W)
+        self._apply_scale(min(1.1, max(0.84, width / 1200)))
+
+        narrow = width < NARROW_W
+        # An explicit show/hide click wins; otherwise follow the window width.
+        want_side = self._side_override if self._side_override is not None else not narrow
+        if want_side != self.side_visible:
+            self._show_sidebar(want_side)
+        self.side.config(width=SIDE_W_NARROW if narrow else SIDE_W)
+
+        mode = "compact" if width < COMPACT_W else ("narrow" if narrow else "wide")
+        if mode != self._top_mode:
+            self._top_mode = mode
+            self.top.pack_forget()
+            self.actions.pack_forget()
+            if mode == "compact":
+                self.top.pack(in_=self.topwrap, side="top", fill="x")
+                self.actions.pack(in_=self.topwrap, side="top", fill="x", pady=(10, 0))
+                self.lbl_title.config(font=self.F(17, True))
+            else:
+                self.top.pack(in_=self.topwrap, side="left", fill="x", expand=True)
+                self.actions.pack(in_=self.topwrap, side="right")
+                self.lbl_title.config(font=self.F(22, True))
+
+        cols = 2 if width < COMPACT_W else (3 if narrow else 5)
+        if cols != self.card_cols:
+            self.card_cols = cols
+            self.timeline.config(height=({5: 150, 3: 244, 2: 360})[cols])
+            self._render_cards()
+        self.lbl_banner.config(wraplength=max(320, width - (SIDE_W_NARROW if narrow and self.side_visible else SIDE_W) - 90))
+        self.zlbl.config(wraplength=max(260, width - 310))
+
+    def _show_sidebar(self, show):
+        self.side_visible = bool(show)
+        if show:
+            self.side.pack(side="left", fill="y", before=self.divider)
+        else:
+            self.side.pack_forget()
+        self.btn_side.config(text="☰" if not show else "◀")
+
+    def toggle_sidebar(self):
+        self._side_override = not self.side_visible
+        self._show_sidebar(self._side_override)
+        self._apply_layout()
+
+    def toggle_fullscreen(self, _event=None):
+        if self.root.attributes("-fullscreen"):
+            self._exit_fullscreen()
+        else:
+            self._fullscreen_geom = self.root.geometry()
+            self.root.attributes("-fullscreen", True)
+        return "break"
+
+    def _exit_fullscreen(self, _event=None):
+        if self.root.attributes("-fullscreen"):
+            self.root.attributes("-fullscreen", False)
+            if self._fullscreen_geom:
+                self.root.geometry(self._fullscreen_geom)
+                self._fullscreen_geom = None
+            self._apply_layout()
+        return "break"
+
+    def _on_close(self):
+        self._closing = True
+        self.abort.set()
+        for job in (self._configure_job, self._pulse_job, self._nav_job):
+            if job:
+                try:
+                    self.root.after_cancel(job)
+                except tk.TclError:
+                    pass
+        self.root.destroy()
 
     # ── branch list ──────────────────────────────────────────────────────
+    def _key_nav(self, _event=None):
+        """Arrow keys move the highlight; they must not trigger a SQL login/connect."""
+        self._nav_key = True
+        if self._nav_job:
+            try:
+                self.root.after_cancel(self._nav_job)
+            except tk.TclError:
+                pass
+        self._nav_job = self.root.after(350, lambda: setattr(self, "_nav_key", False))
+
+    def _pick_current(self, _event=None):
+        sel = self.lb.curselection()
+        if sel:
+            self._nav_key = False
+            self._select_branch_by_name(self.shown[sel[0]])
+        return "break"
+
     def _filter_branches(self):
         term = self.var_search.get().strip().lower()
         self.shown = [n for n in self.names if term in n.lower()]
@@ -311,6 +501,7 @@ class App:
             if n in marks:
                 self.lb.itemconfig(i, fg=marks[n])
             if n == self.branch:
+                self._key_nav()               # programmatic selection is not a user pick
                 self.lb.selection_clear(0, "end")
                 self.lb.selection_set(i)
 
@@ -320,29 +511,60 @@ class App:
 
     def _on_pick(self, _e=None):
         sel = self.lb.curselection()
-        if sel and not self.running:
-            self._select_branch_by_name(self.shown[sel[0]])
-        elif sel and self.running:
-            messagebox.showinfo("Scan running", "Stop the current scan before switching branch.")
+        if not sel or self._nav_key:
+            return                      # keyboard navigation only
+        if self.running:
+            self.log_w("Finish or stop the scan before switching branches.", "warn")
+            self._set_chip("● Scan running", C_WARN)
             self._paint_branch_marks()
+            return
+        self._select_branch_by_name(self.shown[sel[0]])
 
     def _select_branch_by_name(self, name):
         if name not in self.branches or self.running:
             return
-        # Always prompt for SQL credentials when switching to a branch
-        self._clear_creds()
-        if not self._prompt_credentials(name):
+        if not self._ensure_credentials(name):
+            self._paint_branch_marks()
             return
         self.branch = name
         self.settings["last_branch"] = name
-        try:
-            self.settings.save()
-        except OSError:
-            pass
+        self._save_settings_quiet()
         self.lbl_title.config(text=name)
         self._paint_branch_marks()
-        self._load_company_state(name)
-        self.refresh()
+
+        # One connection and one worker for both reads: branches switch without
+        # a second login prompt or a second SQL round-trip. Stale results from a
+        # previous branch are discarded with the generation counter.
+        self.gen += 1
+        self.company_gen = self.gen
+        gen = self.gen
+        self.days, self.decision, self.selected = [], None, None
+        self.company_state.pop(name, None)
+        self.company_busy = False
+        self._switching = True
+        self._render_cards()
+        self._set_chip("◌  Switching…", C_WARN)
+        self._set_banner(f"Connecting to {name} and reading its fiscal day history…", "none")
+        self.btn_scan.config(state="disabled", text="  Connecting…  ")
+        self.btn_refresh.config(state="disabled")
+        self.btn_company.config(state="disabled", text="  Reading status…  ")
+        self.lbl_company.config(text="Branch: …", fg=C_MUTED)
+        self.log_w(f"Switching to {name}…", "info")
+        self._start_pulse()
+        threading.Thread(target=self._switch_thread, args=(gen, name), daemon=True).start()
+        self.root.after_idle(self._apply_layout)
+
+    def _ensure_credentials(self, name):
+        """Reuse the in-memory session login; prompt only when it is absent."""
+        if self.settings.get("session_login") and self._session_creds:
+            self.settings["sql_user"], self.settings["sql_password"] = self._session_creds
+            return True
+        return self._prompt_credentials(name)
+
+    def _forget_credentials(self):
+        self._session_creds = None
+        self._clear_creds()
+        self.log_w("Session SQL login forgotten.", "info")
 
     def _clear_creds(self):
         try:
@@ -353,6 +575,64 @@ class App:
                     self.settings.pop('sql_password', None)
         except Exception:
             pass
+
+    def _start_pulse(self):
+        if self._pulse_job:
+            return
+        steps = ("◌", "◍", "◕", "●")
+
+        def step(i=0):
+            if not self._switching or self._closing or not self.root.winfo_exists():
+                self._pulse_job = None
+                return
+            if self.root.state() != "iconic":
+                self.chip.config(text=f"{steps[i % len(steps)]}  Switching…")
+            self._pulse_job = self.root.after(160, lambda: step(i + 1))
+
+        self._pulse_job = self.root.after(160, step)
+
+    def _stop_pulse(self):
+        self._switching = False
+        if self._pulse_job:
+            try:
+                self.root.after_cancel(self._pulse_job)
+            except tk.TclError:
+                pass
+            self._pulse_job = None
+
+    def _switch_thread(self, gen, name):
+        sess = BranchSession(name, self.branches[name], self.settings,
+                             lambda m, t="info": self.q.put(("log", (m, t))))
+        try:
+            days, dec = sess.probe()
+            try:
+                offline = bool(sess.company_offline())
+                err = None
+            except Exception as e:  # noqa: BLE001
+                offline, err = None, (sess.safe(e) if not isinstance(e, BranchError) else str(e))
+            self.q.put(("switch", (gen, name, days, dec, sorted(sess.unmapped_raw), sess.fiscal_table, offline, err)))
+        except Exception as e:  # noqa: BLE001
+            msg = sess.safe(e) if not isinstance(e, BranchError) else str(e)
+            self.q.put(("probe_err", (gen, msg)))
+        finally:
+            sess.close()
+
+    def _on_switch(self, gen, name, days, dec, unmapped, table, offline, err):
+        if gen != self.gen:
+            return
+        self._stop_pulse()
+        self._on_probe(gen, days, dec, unmapped, table)
+        if offline is None:
+            self.company_state.pop(name, None)
+            self.btn_company.config(state="normal", text="  Retry branch status  ")
+            self.lbl_company.config(text="Branch: unknown", fg=C_MUTED)
+            self.log_w(f"{name}: Company Information: {(err or 'unknown error')[:300]}", "err")
+        else:
+            self.company_state[name] = offline
+            self.btn_company.config(state="normal", text="  Set branch ONLINE  " if offline else "  Set branch OFFLINE  ")
+            self.lbl_company.config(text="Branch: OFFLINE" if offline else "Branch: ONLINE",
+                                    fg=C_BAD if offline else C_OK)
+            self.log_w(f"{name}: Company Information [offline] = {1 if offline else 0}", "warn" if offline else "ok")
 
     def _prompt_credentials(self, branch_name):
         s = self.settings
@@ -388,9 +668,11 @@ class App:
                 s.save()
             except Exception:
                 pass
-            # Re-add for current session only
+            # Re-add for current session only - never written to settings.json.
             s["sql_user"] = u
             s["sql_password"] = p
+            if s.get("session_login"):
+                self._session_creds = (u, p)
             ok["go"] = True
             d.destroy()
 
@@ -454,6 +736,8 @@ class App:
     def _on_probe_err(self, gen, msg):
         if gen != self.gen:
             return
+        was_switching = self._switching
+        self._stop_pulse()
         self._set_chip("● Unreachable", C_BAD)
         low = str(msg).lower()
         if "login" in low or "password" in low or "authentication" in low or "sa" in low and "login" in low or "access denied" in low:
@@ -464,6 +748,9 @@ class App:
             self._set_banner(f"Could not read {self.branch}.\n{msg[:500]}", "err")
         self.btn_scan.config(state="disabled", text="  Unavailable  ")
         self.btn_refresh.config(state="normal")
+        if was_switching:
+            self.btn_company.config(state="normal", text="  Retry branch status  ")
+            self.lbl_company.config(text="Branch: unknown", fg=C_MUTED)
         self.marks = getattr(self, "marks", {}) | {self.branch: C_MUTED}
         self._paint_branch_marks()
         self.log_w(f"{self.branch}: {msg[:300]}", "err")
@@ -477,23 +764,29 @@ class App:
     def _render_cards(self):
         for w in self.timeline.winfo_children():
             w.destroy()
+        cols = getattr(self, "card_cols", 5)
+        for c in range(cols):
+            self.timeline.columnconfigure(c, weight=1, uniform="d")
         shown = self.days[: self.settings["history_days"]]
         # make sure the chosen day is visible even if it is older than the strip
         if self.selected and self.selected.day_no not in {d.day_no for d in shown}:
             shown = shown[:-1] + [self.selected] if len(shown) >= 5 else shown + [self.selected]
         for i in range(5):
+            row, col = divmod(i, cols)
             if i < len(shown):
-                self._card(i, shown[i])
+                self._card(row, col, shown[i])
             else:
                 ph = tk.Frame(self.timeline, bg=C_PANEL, highlightbackground=C_BORDER, highlightthickness=1)
-                ph.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 8, 0))
+                ph.grid(row=row, column=col, sticky="nsew", padx=(0 if col == 0 else 8, 0),
+                        pady=(0 if row == 0 else 8, 0))
 
-    def _card(self, col, d: FiscalDay):
+    def _card(self, row, col, d: FiscalDay):
         is_sel = self.selected is not None and d.day_no == self.selected.day_no
         is_rec = self.decision is not None and self.decision.target is not None and d.day_no == self.decision.target.day_no
         edge = C_ACCENT if is_sel else C_BORDER
         f = tk.Frame(self.timeline, bg=C_CARD, highlightbackground=edge, highlightthickness=2 if is_sel else 1, cursor="hand2")
-        f.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else 8, 0))
+        f.grid(row=row, column=col, sticky="nsew", padx=(0 if col == 0 else 8, 0),
+               pady=(0 if row == 0 else 8, 0))
         top = tk.Frame(f, bg=C_CARD)
         top.pack(fill="x", padx=12, pady=(10, 0))
         tk.Label(top, text=f"DAY {d.day_no}", font=self.F(10, True), bg=C_CARD, fg=C_TEXT).pack(side="left")
@@ -689,20 +982,8 @@ class App:
             if not self._prompt_credentials(self.branch):
                 return
         day = self.selected.day_no
-        try:
-            sess_chk = BranchSession(self.branch, self.branches[self.branch], self.settings)
-            chk = sess_chk.check_zimra_export(day)
-            sess_chk.close()
-            if chk and chk.get("ok") is False:
-                total = chk.get("not_exported") or chk.get("total") or 0
-                messagebox.showerror("Not submitted to ZIMRA",
-                    f"ERROR: {total} invoice(s) for Fiscal Day {day} on {self.branch} have NOT been sent to ZIMRA.\n\n"
-                    f"Column: [FDMS Exported to Zimra] = 0 (not submitted).\n\n"
-                    "Please submit/export these invoices to ZIMRA first before scanning/verifying.")
-                return
-        except Exception:
-            pass
-        safe = re.sub(r"[^\w\-]+", "_", self.branch)
+        name = self.branch
+        safe = re.sub(r"[^\w\-]+", "_", name)
         self.output_file = os.path.join(self.report_dir(), f"ZIMRA_Audit_{safe}_Day_{day}.xlsx")
         self.cnt = {"done": 0, "valid": 0, "invalid": 0, "total": 0}
         self.pending_bad.clear()
@@ -710,25 +991,49 @@ class App:
         self.v_total.set("0"); self.v_valid.set("0"); self.v_bad.set("0")
         self.prog.config(value=0, maximum=1)
         self.lbl_pct.config(text="0%")
+        self.lbl_time.config(text="00:00")
         self.running = True
+        self.scan_stage = "preparing"
         self.abort.clear(); self.paused.clear()
         self.pause_acc = 0.0
         self.t0 = time.time()
-        self.btn_scan.config(state="disabled", text="  Scanning…  ")
-        self.btn_pause.config(state="normal", text="⏸  Pause")
+        self.btn_scan.config(state="disabled", text="  Preparing…  ")
+        self.btn_pause.config(state="disabled", text="⏸  Pause")
         self.btn_abort.config(state="normal", bg=C_BAD, fg="white")
         self.btn_refresh.config(state="disabled")
         self.btn_report.config(state="disabled")
-        self._set_chip("● Scanning", C_WARN)
-        threading.Thread(target=self._scan_thread, args=(self.branch, day), daemon=True).start()
+        self._set_chip("◌  Preparing…", C_WARN)
+        self._set_banner(f"Preparing scan: {name} · fiscal day {day} — checking ZIMRA submission status and "
+                         "collecting QR codes. Stop is available now.", "warn")
+        self.log_w(f"Preparing scan: {name} · fiscal day {day}.", "info")
+        threading.Thread(target=self._scan_thread, args=(name, day), daemon=True).start()
         self._tick()
 
     def _scan_thread(self, name, day):
         sess = BranchSession(name, self.branches[name], self.settings, lambda m, t="info": self.q.put(("log", (m, t))))
+        urls: list[str] = []
+
+        def stopped_early():
+            """A stop during preparation still has to release the UI."""
+            if self.abort.is_set():
+                self.q.put(("scan_done", (True, False)))
+                return True
+            return False
+
         try:
+            self.q.put(("stage", ("checking", "◌  Checking submission…", C_WARN,
+                                  f"Checking that fiscal day {day} was submitted to ZIMRA…", "warn")))
+            chk = sess.check_zimra_export(day)
+            if stopped_early():
+                return
+            if chk and chk.get("ok") is False:
+                total = chk.get("not_exported") or chk.get("total") or 0
+                self.q.put(("scan_block", (name, day, total)))
+                return
             self.q.put(("log", (f"Reading QR codes for fiscal day {day}…", "info")))
             urls = sess.qr_urls(day)
-            sess.close()
+            if stopped_early():
+                return
             if not urls:
                 raise BranchError(f"No FDMS QR codes stored for fiscal day {day}.")
             with self.lock:
@@ -736,20 +1041,27 @@ class App:
             self.q.put(("total", len(urls)))
             self.q.put(("log", (f"{len(urls):,} receipts to verify with ZIMRA.", "ok")))
         except Exception as e:  # noqa: BLE001
-            sess.close()
-            self.q.put(("scan_fail", sess.safe(e) if not isinstance(e, BranchError) else str(e)))
+            if self.abort.is_set():
+                self.q.put(("scan_done", (True, False)))
+            else:
+                self.q.put(("scan_fail", sess.safe(e) if not isinstance(e, BranchError) else str(e)))
             return
+        finally:
+            sess.close()
 
-        results = []
         session = core.make_session(int(self.settings["workers"]) + 5)
         workers = max(1, min(60, int(self.settings["workers"])))
+        self.q.put(("stage", ("verifying", "●  Scanning", C_WARN,
+                              f"Scanning {name} · fiscal day {day} — verifying {len(urls):,} receipts with ZIMRA.", "warn")))
 
         def work(u):
             while self.paused.is_set() and not self.abort.is_set():
-                time.sleep(0.2)
+                time.sleep(0.15)
             if self.abort.is_set():
                 return None
-            r = core.verify_receipt(session, u)
+            r = core.verify_receipt(session, u, stop=self.abort, pause=self.paused)
+            if r is None or r.get("Status") == "STOP":
+                return None
             with self.lock:
                 self.cnt["done"] += 1
                 if r["Valid"]:
@@ -759,12 +1071,24 @@ class App:
                     self.pending_bad.append(r)
             return r
 
+        results = []
         with ThreadPoolExecutor(max_workers=workers) as ex:
-            futs = [ex.submit(work, u) for u in urls]
-            for f in as_completed(futs):
-                r = f.result()
-                if r:
-                    results.append(r)
+            pending = {ex.submit(work, u) for u in urls}
+            # Poll for completion in short slices so Stop is noticed immediately
+            # instead of waiting for every queued receipt to finish.
+            while pending and not self.abort.is_set():
+                done, pending = wait(pending, timeout=0.25, return_when=FIRST_COMPLETED)
+                for f in done:
+                    try:
+                        r = f.result()
+                    except Exception:  # noqa: BLE001
+                        r = None
+                    if r:
+                        results.append(r)
+            if self.abort.is_set():
+                for f in pending:
+                    f.cancel()
+
         aborted = self.abort.is_set()
         try:
             if results:
@@ -778,27 +1102,37 @@ class App:
         self.q.put(("scan_done", (aborted, bool(results))))
 
     def toggle_pause(self):
-        if not self.running:
+        if not self.running or self.abort.is_set():
             return
         if self.paused.is_set():
             self.paused.clear()
             self.pause_acc += time.time() - self.pause_at
             self.btn_pause.config(text="⏸  Pause")
             self._set_chip("● Scanning", C_WARN)
-            self.log_w("Resumed.", "info")
+            self._set_banner(f"Scanning {self.branch} · fiscal day {self.selected.day_no if self.selected else '?'} "
+                             "— verifying receipts with ZIMRA.", "warn")
+            self.log_w("Scan resumed.", "info")
         else:
             self.paused.set()
             self.pause_at = time.time()
             self.btn_pause.config(text="▶  Resume")
             self._set_chip("● Paused", C_MUTED)
-            self.log_w("Paused.", "warn")
+            self._set_banner(f"Scan paused — no new receipts are being checked. "
+                             f"{self.cnt['done']:,} checked so far. Press Resume or Stop.", "warn")
+            self.log_w(f"Scan paused after {self.cnt['done']:,} receipts. Nothing else will be checked until resumed.", "warn")
 
     def abort_scan(self):
-        if self.running and messagebox.askyesno("Stop scan", "Stop now? Results gathered so far will still be saved."):
-            self.abort.set()
-            self.paused.clear()
-            self.btn_abort.config(state="disabled")
-            self.log_w("Stopping…", "warn")
+        """One click stops: no confirmation modal, immediate visible feedback."""
+        if not self.running or self.abort.is_set():
+            return
+        self.abort.set()
+        self.paused.clear()                 # release workers blocked in the pause loop
+        self.btn_abort.config(state="disabled", text="  ■ Stopping…  ")
+        self.btn_pause.config(state="disabled", text="⏸  Pause")
+        self._set_chip("■  Stopping…", C_WARN)
+        self._set_banner("Stopping the scan — finishing the checks already in flight, then saving the "
+                         "results gathered so far.", "warn")
+        self.log_w("Stop requested — releasing in-flight checks and saving partial results…", "warn")
 
     def _tick(self):
         if not self.running:
@@ -806,25 +1140,40 @@ class App:
         if not self.paused.is_set():
             e = int(time.time() - self.t0 - self.pause_acc)
             self.lbl_time.config(text=f"{e // 60:02d}:{e % 60:02d}")
-        self.root.after(500, self._tick)
+        self.root.after(1000 if self.root.state() == "iconic" else 500, self._tick)
+
+    def _reset_scan_ui(self):
+        """Return the controls to their idle state without showing a dialog."""
+        self.running = False
+        self.paused.clear()
+        self.btn_pause.config(state="disabled", text="⏸  Pause")
+        self.btn_abort.config(state="disabled", bg=C_CARD, fg=C_TEXT, text="⏹  Stop")
+        self.btn_refresh.config(state="normal")
+        self._sync_scan_button()
 
     def _finish_scan(self, aborted, saved):
-        self.running = False
-        self.btn_pause.config(state="disabled", text="⏸  Pause")
-        self.btn_abort.config(state="disabled", bg=C_CARD, fg=C_TEXT)
-        self.btn_refresh.config(state="normal")
+        self._reset_scan_ui()
         self._set_chip("● Connected", C_OK)
-        self._sync_scan_button()
         v, b = self.cnt["valid"], self.cnt["invalid"]
+        day = self.selected.day_no if self.selected else "?"
         if saved:
             self.btn_report.config(state="normal")
             self.log_w(f"Report saved: {self.output_file}", "ok")
             if self.cnt["total"]:
                 self.prog.config(value=self.cnt["done"])
-            if messagebox.askyesno("Scan finished" if not aborted else "Scan stopped",
-                                   f"{self.branch} · fiscal day {self.selected.day_no}\n\n"
-                                   f"   Valid:    {v:,}\n   Invalid:  {b:,}\n\nOpen the report now?"):
+            title = "Scan stopped" if aborted else "Scan finished"
+            note = " (stopped early)" if aborted else ""
+            if messagebox.askyesno(title,
+                                   f"{self.branch} · fiscal day {day}{note}\n\n"
+                                   f"   Checked:  {v + b:,}\n   Valid:    {v:,}\n   Invalid:  {b:,}\n\n"
+                                   "Open the report now?"):
                 open_path(self.output_file)
+        elif aborted:
+            # Stopped during preparation - avoid a pointless modal, just say so.
+            self._set_banner("Scan stopped before any receipts were checked. Press SCAN DAY to start again.", "warn")
+            self.log_w("Scan stopped before any receipts were checked.", "warn")
+        else:
+            self.log_w("Scan finished with no results to save.", "warn")
 
     # ── queue pump (all UI updates happen here, on the Tk thread) ─────────
     def _pump(self):
@@ -835,6 +1184,8 @@ class App:
                     self.log_w(*p)
                 elif kind == "probe":
                     self._on_probe(*p)
+                elif kind == "switch":
+                    self._on_switch(*p)
                 elif kind == "probe_err":
                     self._on_probe_err(*p)
                 elif kind == "zimra":
@@ -845,15 +1196,27 @@ class App:
                     self._on_company_err(*p)
                 elif kind == "total":
                     self.prog.config(maximum=p)
+                elif kind == "stage":
+                    stage, chip, color, banner, level = p
+                    self.scan_stage = stage
+                    self._set_chip(chip, color)
+                    self._set_banner(banner, level)
+                    if stage == "verifying":
+                        self.btn_pause.config(state="normal")
+                elif kind == "scan_block":
+                    self._reset_scan_ui()
+                    self._set_chip("● Blocked", C_BAD)
+                    bname, bday, btotal = p
+                    self.log_w(f"Scan blocked: {btotal} invoice(s) for day {bday} not exported to ZIMRA.", "err")
+                    messagebox.showerror("Not submitted to ZIMRA",
+                        f"ERROR: {btotal} invoice(s) for Fiscal Day {bday} on {bname} have NOT been sent to ZIMRA.\n\n"
+                        "Column: [FDMS Exported to Zimra] = 0 (not submitted).\n\n"
+                        "Submit/export these invoices to ZIMRA first, then scan again.", parent=self.root)
                 elif kind == "scan_done":
                     self._finish_scan(*p)
                 elif kind == "scan_fail":
-                    self.running = False
-                    self.btn_pause.config(state="disabled")
-                    self.btn_abort.config(state="disabled", bg=C_CARD, fg=C_TEXT)
-                    self.btn_refresh.config(state="normal")
+                    self._reset_scan_ui()
                     self._set_chip("● Error", C_BAD)
-                    self._sync_scan_button()
                     self.log_w(p, "err")
                     messagebox.showerror("Scan failed", p[:600])
         except queue.Empty:
@@ -872,11 +1235,19 @@ class App:
                 self.tree.insert("", "end", values=(r["Detail"][:160].replace("\n", " "), r["URL"]))
                 if len(self.tree.get_children()) <= 200:
                     self.log_w(f"✗ {r['Detail'][:70].replace(chr(10), ' ')}  {r['URL'][-40:]}", "err")
-        self.root.after(120, self._pump)
+        # Throttle UI work while the window is iconified - no reason to repaint
+        # hundreds of rows where nobody can see them.
+        delay = PUMP_MS_HIDDEN if self.root.state() == "iconic" else PUMP_MS
+        self.root.after(delay, self._pump)
 
     def log_w(self, msg, tag="info"):
+        if not self.log.winfo_exists():
+            return
         self.log.configure(state="normal")
         self.log.insert("end", f"[{time.strftime('%H:%M:%S')}]  {msg}\n", tag)
+        # Keep the text widget small: long scans used to grow it without bound.
+        if int(self.log.index("end-1c").split(".")[0]) > 1200:
+            self.log.delete("1.0", "400.0")
         self.log.see("end")
         self.log.configure(state="disabled")
 
@@ -905,7 +1276,10 @@ class App:
         def _show():
             if not d.winfo_exists():
                 return
+            nonlocal w, h
             d.update_idletasks()
+            w = min(w, self.root.winfo_screenwidth() - 40)
+            h = min(h, self.root.winfo_screenheight() - 80)
             rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
             rw, rh = self.root.winfo_width(), self.root.winfo_height()
             x = rx + max(0, (rw - w) // 2)
@@ -963,17 +1337,24 @@ class App:
         tk.Checkbutton(g, text="Start scanning automatically once the day is found", variable=auto, bg=C_PANEL, fg=C_TEXT,
                        selectcolor=C_BG, activebackground=C_PANEL, activeforeground=C_TEXT, font=self.F(9)
                        ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        sess = tk.BooleanVar(value=bool(s["session_login"]))
+        tk.Checkbutton(g, text="Remember the SQL login in memory (faster branch switching, never saved to disk)",
+                       variable=sess, bg=C_PANEL, fg=C_TEXT, selectcolor=C_BG, activebackground=C_PANEL,
+                       activeforeground=C_TEXT, font=self.F(9), wraplength=440, justify="left"
+                       ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        self.btn(g, "Forget login now", self._forget_credentials, "ghost").grid(row=5, column=0,
+                                                                                columnspan=2, sticky="w", pady=(8, 0))
 
         tk.Label(d, text="Status mapping (only needed if the status column holds numbers)  one per line:  3=FAILED",
                  bg=C_PANEL, fg=C_SUB, font=self.F(9)).pack(anchor="w", padx=24, pady=(6, 3))
-        txt = tk.Text(d, height=4, bg=C_BG, fg=C_TEXT, insertbackground=C_TEXT, relief="flat", font=(self.fm, 9),
+        txt = tk.Text(d, height=4, bg=C_BG, fg=C_TEXT, insertbackground=C_TEXT, relief="flat", font=self.FM(9),
                       highlightthickness=1, highlightbackground=C_BORDER)
         txt.pack(fill="x", padx=24)
         txt.insert("1.0", "\n".join(f"{k}={val}" for k, val in (s["status_map"] or {}).items()))
 
         tk.Label(d, text="Reconciliation mapping (only if the Reconciliation Mode column holds numbers)  one per line:  0=MANUAL",
                  bg=C_PANEL, fg=C_SUB, font=self.F(9)).pack(anchor="w", padx=24, pady=(10, 3))
-        txt_recon = tk.Text(d, height=3, bg=C_BG, fg=C_TEXT, insertbackground=C_TEXT, relief="flat", font=(self.fm, 9),
+        txt_recon = tk.Text(d, height=3, bg=C_BG, fg=C_TEXT, insertbackground=C_TEXT, relief="flat", font=self.FM(9),
                             highlightthickness=1, highlightbackground=C_BORDER)
         txt_recon.pack(fill="x", padx=24)
         txt_recon.insert("1.0", "\n".join(f"{k}={val}" for k, val in (s["recon_map"] or {}).items()))
@@ -987,6 +1368,9 @@ class App:
                 s["workers"] = max(1, min(60, int(v["workers"].get())))
                 s["search_depth"] = max(50, int(v["search_depth"].get()))
                 s["auto_scan"] = bool(auto.get())
+                s["session_login"] = bool(sess.get())
+                if not s["session_login"]:
+                    self._forget_credentials()
                 sm = {}
                 for ln in txt.get("1.0", "end").splitlines():
                     if "=" in ln:

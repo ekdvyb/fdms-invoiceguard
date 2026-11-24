@@ -215,6 +215,7 @@
     "ip": "10.10.157.2",
     "posted_table": "TN Richards Zvishavane - 2019$Posted POS Document",
     "fiscal_table": "TN Richards Zvishavane - 2019$Fiscal Day Entry",
-    "company_table": "TN Richards Zvishavane - 2019$Company Information"
+    "company_table": "TN Richards Zvishavane - 2019$Company Information",
+    "company_table_alts": ["N Richards Zvishavane - 2019$Company Information"]
   }
 }

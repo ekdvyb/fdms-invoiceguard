@@ -19,11 +19,6 @@ reports/
 *.xlsx.tmp
 ~$*.xlsx
 
-# Dashboard local secrets (never commit these)
-dashboard/config.php
-dashboard/collector/config.json
-**/config.local.php
-
 # Editor / OS noise
 .DS_Store
 Thumbs.db

@@ -49,7 +49,7 @@ class FakeDB:
 def install(db):
     import pyodbc
     pyodbc.connect = lambda *a, **k: FakeConn(db)
-    core.pick_driver = lambda: "ODBC Driver 18 for SQL Server"
+    core.pick_driver = lambda prefer=None: prefer or "ODBC Driver 18 for SQL Server"
 
 def text_table(statuses, name="X$Fiscal Day Entry", recon=None):
     """statuses newest first: [(day, status)]; recon: {day: raw-mode} (default Automatic)."""
@@ -214,12 +214,55 @@ class T(unittest.TestCase):
             derived = v["fiscal_table"].rsplit("$", 1)[0] + "$Company Information"
             self.assertIn(derived, [v["company_table"]] + v.get("company_table_alts", []))
 
+    def test_zvishavane_company_table(self):
+        b = core.load_branches(Path(__file__).resolve().parents[1] / "app" / "branches.json")
+        z = b["Zvishavane"]
+        self.assertEqual(z["db"], "ZVISH-2019")
+        self.assertEqual(z["company_table"], "TN Richards Zvishavane - 2019$Company Information")
+        self.assertIn("N Richards Zvishavane - 2019$Company Information",
+                      z.get("company_table_alts", []))
 
-class TestSync(unittest.TestCase):
-    def test_collector_copy_in_sync(self):
-        import filecmp
-        r = Path(__file__).resolve().parents[1]
-        self.assertTrue(filecmp.cmp(r/"app/fdms_core.py", r/"dashboard/collector/fdms_core.py", shallow=False))
-        self.assertTrue(filecmp.cmp(r/"app/branches.json", r/"dashboard/collector/branches.json", shallow=False))
+    def test_reason_does_not_claim_a_scan_is_running(self):
+        """A selected day must not be described as 'scanning' - no scan was started."""
+        cases = [
+            [(9, "FiscalDayCloseFailed"), (8, "FiscalDayClosed")],
+            [(9, "FiscalDayOpened"), (8, "FiscalDayCloseFailed")],
+            [(9, "FiscalDayClosed"), (8, "FiscalDayCloseFailed")],
+        ]
+        for rows in cases:
+            _, dec = sess(FakeDB(text_table(rows))).probe()
+            self.assertIsNotNone(dec.target)
+            self.assertNotIn("scanning it", dec.reason.lower())
+            self.assertIn("press scan", dec.reason.lower())
+
+    def test_driver_override_and_tls_guidance(self):
+        self.assertTrue(core.is_tls_error(Exception("SSL provider: unsupported protocol")))
+        self.assertFalse(core.is_tls_error(Exception("Login failed for user")))
+        s = sess(FakeDB(text_table([])))
+        s.cfg["odbc_driver"] = "ODBC Driver 17 for SQL Server"
+        cs = s._conn_str("JERERA-2024")
+        self.assertIn("ODBC Driver 17 for SQL Server", cs)
+        msg = s.safe(Exception("[08001] SSL provider: unsupported protocol"))
+        self.assertIn("TLS guidance", msg)
+        self.assertNotIn("10.", msg)
+
+    def test_verify_receipt_honours_stop(self):
+        from threading import Event
+        stop = Event()
+
+        class StopSession:
+            def __init__(self): self.calls = 0; self.text = "INVOICE IS VALID"
+            def get(self, url, **kw):
+                self.calls += 1
+                stop.set()                      # user hits Stop while request is in flight
+                class R: pass
+                r = R(); r.text = self.text
+                return r
+
+        s = StopSession()
+        res = core.verify_receipt(s, "https://fdms.zimra.co.zw/Receipt/VerifyReceipt?code=ABC", stop=stop)
+        self.assertEqual(res["Status"], "STOP")
+        self.assertFalse(res["Valid"])
+        self.assertEqual(s.calls, 1)             # must not start the follow-up request
 
 if __name__ == "__main__": unittest.main(verbosity=1)

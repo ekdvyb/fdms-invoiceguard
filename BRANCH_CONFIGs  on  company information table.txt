@@ -27,4 +27,4 @@ BRANCH_CONFIG = {
     "Masvingo Cash and Carry": {"db": "CC-2024", "table": "N RICHARDS CASH & CARRY - 2024$Company Information",
     "Masvingo Wholesale": {"db": "WS-2024", "table": "N RICHARDS MASVINGO WS - 2024$Company Information"
     "Nyika": {"db": "NYIKA-2024", "table": "N RICHARDS NYIKA WS - 2024$Company Information", "":
-    "Zvishavane": {"db": "ZVISH-2019", "table": "TN Richards Zvishavane - 2019$Company Information",
+    "Zvishavane": {"db": "ZVISH-2019", "table": "TN Richards Zvishavane - 2019$Company Information", "alts": ["N Richards Zvishavane - 2019$Company Information"]},
