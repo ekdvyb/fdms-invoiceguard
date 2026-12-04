@@ -1,4 +1,4 @@
-# FDMS InvoiceGuard v4
+# FDMS InvoiceGuard v4.5
 ZEROBUG INC
 
 A desktop app for Windows, Debian/Ubuntu and Fedora/RHEL. You pick a **branch**. It connects, reads that branch's *Fiscal Day Entry* table, works out which fiscal day needs verifying, checks every invoice of that day with ZIMRA, and writes an Excel report. Every day is tagged with its **Reconciliation Mode** (auto / manual / auto-close failed).
@@ -9,10 +9,10 @@ Pre-built packages are published on the [Releases](../../releases/latest) page:
 
 | Platform | Asset | Install |
 |---|---|---|
-| Windows 10/11 (64-bit) | `FDMS_InvoiceGuard_Setup_4.3.exe` | Run the installer |
-| Debian / Ubuntu | `fdms-invoiceguard_4.3_all.deb` | `sudo apt install ./fdms-invoiceguard_4.3_all.deb` |
-| Fedora / RHEL / Rocky / Alma | `fdms-invoiceguard-4.3.noarch.rpm` | `sudo dnf install ./fdms-invoiceguard-4.3.noarch.rpm` |
-| Source | `FDMS_InvoiceGuard_v4.3_source.zip` | Complete v4.3 source tree |
+| Windows 10/11 (64-bit) | `FDMS_InvoiceGuard_Setup_4.5.exe` | Run the installer |
+| Debian / Ubuntu | `fdms-invoiceguard_4.5_all.deb` | `sudo apt install ./fdms-invoiceguard_4.5_all.deb` |
+| Fedora / RHEL / Rocky / Alma | `fdms-invoiceguard-4.5.noarch.rpm` | `sudo dnf install ./fdms-invoiceguard-4.5.noarch.rpm` |
+| Source | `FDMS_InvoiceGuard_v4.5_source.zip` | Complete v4.5 source tree |
 
 After installing on Linux, run `sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh` once to add the Microsoft ODBC Driver 18 for SQL Server.
 
@@ -87,17 +87,17 @@ The layout reflows instead of clipping: the branch rail collapses on narrow wind
 
 ## Install
 ### Windows
-On a Windows PC with Python 3.10+ (64-bit): double-click `packaging\windows\build_windows.bat`. It produces `dist\FDMS_InvoiceGuard\FDMS_InvoiceGuard.exe` and, if Inno Setup 6 is installed, `dist\FDMS_InvoiceGuard_Setup_4.3.exe`. No pandas any more, so the build is much smaller. Windows' built-in "SQL Server" ODBC driver is enough.
+On a Windows PC with Python 3.10+ (64-bit): double-click `packaging\windows\build_windows.bat`. It produces `dist\FDMS_InvoiceGuard\FDMS_InvoiceGuard.exe` and, if Inno Setup 6 is installed, `dist\FDMS_InvoiceGuard_Setup_4.5.exe`. The v4.5 package excludes pandas; Windows' built-in "SQL Server" ODBC driver is enough.
 
 ### Debian / Ubuntu
 ```
-sudo apt install ./fdms-invoiceguard_4.3_all.deb
+sudo apt install ./fdms-invoiceguard_4.5_all.deb
 sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh   # Microsoft ODBC Driver 18 (needed on Linux)
 fdms-invoiceguard                                              # or the menu entry
 ```
 ### Fedora / RHEL / Rocky / Alma
 ```
-sudo dnf install ./fdms-invoiceguard-4.3.noarch.rpm
+sudo dnf install ./fdms-invoiceguard-4.5.noarch.rpm
 sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh
 ```
 (RHEL-family needs EPEL for `python3-pyodbc`.) The SQL login is requested when you pick a branch and again on every branch switch; it is never saved to disk.

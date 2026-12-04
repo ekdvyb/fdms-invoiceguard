@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to build when run manually (e.g. 4.3)"
+        description: "Version to build when run manually (e.g. 4.5)"
         required: false
-        default: "4.3"
+        default: "4.5"
 
 permissions:
   contents: write
@@ -24,7 +24,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             V="${GITHUB_REF_NAME#v}"
           else
-            V="${{ inputs.version || '4.3' }}"
+            V="${{ inputs.version || '4.5' }}"
           fi
           echo "version=${V}" >> "$GITHUB_OUTPUT"
 

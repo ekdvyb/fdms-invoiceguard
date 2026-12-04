@@ -48,35 +48,180 @@ F_BADGE = ("Segoe UI", 8, "bold")
 #  BRANCH CONFIGURATION
 # ─────────────────────────────────────────────
 BRANCH_CONFIG = {
-    "Marondera": {"db": "Marond-2024", "table": "Norich Sales Marondera - 2024$Posted POS Document", "ip": "10.10.160.2"},
-    "Rusape": {"db": "Rusape-2022", "table": "NORICH SALES RUSAPE - 2019$Posted POS Document", "ip": "10.10.20.2"},
-    "Chinhoyi": {"db": "Chinhoyi-2019", "table": "NORICH SALES CHINHOYI - 2019$Posted POS Document", "ip": "10.10.233.2"},
-    "Karoi": {"db": "Karoi", "table": "Norich Sales - Karoi$Posted POS Document", "ip": "10.10.116.2"},
-    "Bulawayo": {"db": "BYO-2019", "table": "NORICH SALES BULAWAYO - 2019$Posted POS Document", "ip": "10.10.119.2"},
-    "Bindura": {"db": "BINDURA-2019", "table": "NORICH SALES BINDURA - 2019$Posted POS Document", "ip": "10.10.78.2"},
-    "Graniteside": {"db": "GSIDE-2019", "table": "N RICHARDS GRANITESIDE - 2019$Posted POS Document", "ip": "10.10.117.2"},
-    "Chivhu": {"db": "CHIVHU-2019", "table": "BALMAIN STORES CHIVHU - 2019$Posted POS Document", "ip": "10.10.188.2"},
-    "Kwekwe": {"db": "KWEKWEWS", "table": "BALMAIN STORES - KWEKWE W_SALE$Posted POS Document", "ip": "10.10.39.2"},
-    "Gokwe": {"db": "Gokwe-2019", "table": "BALMAIN STORES GOKWE - 2019$Posted POS Document", "ip": "10.10.205.2"},
-    "Gweru": {"db": "GWERU-2019", "table": "BALMAIN STORES GWERU - 2019$Posted POS Document", "ip": "10.10.214.2"},
-    "Kadoma": {"db": "Kadoma-2019", "table": "N RICHARDS KADOMA - 2019$Posted POS Document", "ip": "10.10.182.2"},
-    "Masvingo HW": {"db": "MSVHW-2019", "table": "N Richards Masvingo HW - 2019$Posted POS Document", "ip": "10.10.1.5"},
-    "BeitBridge": {"db": "BBG-2024", "table": "N RICHARDS BEITBRIDGE - 2024$Posted POS Document", "ip": "10.10.140.2"},
-    "Bradburn": {"db": "BB-2019", "table": "N RICHARDS - BRADBURN 2021$Posted POS Document", "ip": "10.10.102.2"},
-    "Checheche": {"db": "Checheche-2024", "table": "N RICHARDS CHECHECHE WS - 2024$Posted POS Document", "ip": "10.10.84.2"},
-    "Chipinge Hardware": {"db": "CHPHW", "table": "N RICHARDS CHIPINGE HW - 2019$Posted POS Document", "ip": "10.10.58.2"},
-    "Chipinge Wholesale": {"db": "CHIPWS-2024", "table": "N RICHARDS CHIPINGE WS - 2024$Posted POS Document", "ip": "10.10.101.2"},
-    "Chiredzi Wholesale": {"db": "CZIWS-2024", "table": "N RICHARDS CHIREDZI WS - 2024$Posted POS Document", "ip": "10.10.33.2"},
-    "Chiredzi Cash & Carry": {"db": "CZICC-2024", "table": "N RICHARDS CZI CASH & CARRY-24$Posted POS Document", "ip": "10.10.27.2"},
-    "Chiredzi Hardware": {"db": "CHZHW", "table": "N RICHARDS CHIREDZI HARDWARE$Posted POS Document", "ip": "10.10.141.2"},
-    "Chivi": {"db": "Chivi-2019", "table": "N RICHARDS CHIVI - 2019$Posted POS Document", "ip": "10.10.230.2"},
-    "Hurudza": {"db": "MSV-HURUDZA", "table": "N Richards Msv Hurudza Centre$Posted POS Document", "ip": "10.10.234.2"},
-    "Jerera": {"db": "JERERA-2024", "table": "N RICHARDS JERERA - 2024$Posted POS Document", "ip": "10.10.121.2"},
-    "Mpandawana": {"db": "Mpan-2024", "table": "N RICHARDS MUPANDAWANA- 2024$Posted POS Document", "ip": "10.10.223.2"},
-    "Masvingo Cash and Carry": {"db": "CC-2024", "table": "N RICHARDS CASH & CARRY - 2024$Posted POS Document", "ip": "10.10.45.2"},
-    "Masvingo Wholesale": {"db": "WS-2024", "table": "N RICHARDS MASVINGO WS - 2024$Posted POS Document", "ip": "10.10.128.2"},
-    "Nyika": {"db": "NYIKA-2024", "table": "N RICHARDS NYIKA WS - 2024$Posted POS Document", "ip": "10.10.235.2"},
-    "Zvishavane": {"db": "ZVISH-2019", "table": "TN Richards Zvishavane - 2019$Posted POS Document", "ip": "10.10.157.2"},
+    "BeitBridge": {
+        "db": "BBG-2024", "ip": "10.10.140.2",
+        "posted_table": "N RICHARDS BEITBRIDGE - 2024$Posted POS Document",
+        "fiscal_table": "N RICHARDS BEITBRIDGE - 2024$Fiscal Day Entry",
+        "company_table": "N RICHARDS BEITBRIDGE - 2024$Company Information",
+    },
+    "Bindura": {
+        "db": "BINDURA-2019", "ip": "10.10.78.2",
+        "posted_table": "NORICH SALES BINDURA - 2019$Posted POS Document",
+        "fiscal_table": "NORICH SALES BINDURA - 2019$Fiscal Day Entry",
+        "company_table": "NORICH SALES BINDURA - 2019$Company Information",
+    },
+    "Bradburn": {
+        "db": "BB-2019", "ip": "10.10.102.2",
+        "posted_table": "N RICHARDS - BRADBURN 2021$Posted POS Document",
+        "fiscal_table": "N RICHARDS - BRADBURN 2021$Fiscal Day Entry",
+        "company_table": "N RICHARDS - BRADBURN 2021$Company Information",
+    },
+    "Bulawayo": {
+        "db": "BYO-2019", "ip": "10.10.119.2",
+        "posted_table": "NORICH SALES BULAWAYO - 2019$Posted POS Document",
+        "fiscal_table": "NORICH SALES BULAWAYO - 2019$Fiscal Day Entry",
+        "company_table": "NORICH SALES BULAWAYO - 2019$Company Information",
+    },
+    "Checheche": {
+        "db": "Checheche-2024", "ip": "10.10.84.2",
+        "posted_table": "N RICHARDS CHECHECHE WS - 2024$Posted POS Document",
+        "fiscal_table": "N RICHARDS CHECHECHE WS - 2024$Fiscal Day Entry",
+        "company_table": "N RICHARDS CHECHECHE WS - 2024$Company Information",
+    },
+    "Chinhoyi": {
+        "db": "Chinhoyi-2019", "ip": "10.10.233.2",
+        "posted_table": "NORICH SALES CHINHOYI - 2019$Posted POS Document",
+        "fiscal_table": "NORICH SALES CHINHOYI - 2019$Fiscal Day Entry",
+        "company_table": "NORICH SALES CHINHOYI - 2019$Company Information",
+    },
+    "Chipinge Hardware": {
+        "db": "CHPHW-2019", "ip": "10.10.58.2",
+        "posted_table": "N RICHARDS CHIPINGE HW - 2019$Posted POS Document",
+        "fiscal_table": "N RICHARDS CHIPINGE HW - 2019$Fiscal Day Entry",
+        "company_table": "N RICHARDS CHIPINGE HW - 2019$Company Information",
+    },
+    "Chipinge Wholesale": {
+        "db": "CHWS-2024", "ip": "10.10.101.2",
+        "posted_table": "N RICHARDS CHIPINGE WS - 2024$Posted POS Document",
+        "fiscal_table": "N RICHARDS CHIPINGE WS - 2024$Fiscal Day Entry",
+        "company_table": "N RICHARDS CHIPINGE WS - 2024$Company Information",
+    },
+    "Chiredzi Cash & Carry": {
+        "db": "CZICC-2024", "ip": "10.10.27.2",
+        "posted_table": "N RICHARDS CZI CASH & CARRY-24$Posted POS Document",
+        "fiscal_table": "N RICHARDS CZI CASH & CARRY-24$Fiscal Day Entry",
+        "company_table": "N RICHARDS CZI CASH & CARRY-24$Company Information",
+    },
+    "Chiredzi Hardware": {
+        "db": "CHZHW", "ip": "10.10.141.2",
+        "posted_table": "N RICHARDS CHIREDZI HARDWARE$Posted POS Document",
+        "fiscal_table": "N RICHARDS CHIREDZI HARDWARE$Fiscal Day Entry",
+        "company_table": "N RICHARDS CHIREDZI HARDWARE$Company Information",
+    },
+    "Chiredzi Wholesale": {
+        "db": "CZIWS-2024", "ip": "10.10.33.2",
+        "posted_table": "N RICHARDS CHIREDZI WS - 2024$Posted POS Document",
+        "fiscal_table": "N RICHARDS CHIREDZI WS - 2024$Fiscal Day Entry",
+        "company_table": "N RICHARDS CHIREDZI WS - 2024$Company Information",
+    },
+    "Chivhu": {
+        "db": "CHIVHU-2019", "ip": "10.10.188.2",
+        "posted_table": "BALMAIN STORES CHIVHU - 2019$Posted POS Document",
+        "fiscal_table": "BALMAIN STORES CHIVHU - 2019$Fiscal Day Entry",
+        "company_table": "BALMAIN STORES CHIVHU - 2019$Company Information",
+    },
+    "Chivi": {
+        "db": "Chivi-2019", "ip": "10.10.230.2",
+        "posted_table": "N RICHARDS CHIVI - 2019$Posted POS Document",
+        "fiscal_table": "N RICHARDS CHIVI - 2019$Fiscal Day Entry",
+        "company_table": "N RICHARDS CHIVI - 2019$Company Information",
+    },
+    "Gokwe": {
+        "db": "Gokwe-2019", "ip": "10.10.205.2",
+        "posted_table": "BALMAIN STORES GOKWE - 2019$Posted POS Document",
+        "fiscal_table": "BALMAIN STORES GOKWE - 2019$Fiscal Day Entry",
+        "company_table": "BALMAIN STORES GOKWE - 2019$Company Information",
+    },
+    "Graniteside": {
+        "db": "GSIDE-2019", "ip": "10.10.117.2",
+        "posted_table": "N RICHARDS GRANITESIDE - 2019$Posted POS Document",
+        "fiscal_table": "N RICHARDS GRANITESIDE - 2019$Fiscal Day Entry",
+        "company_table": "N RICHARDS GRANITESIDE - 2019$Company Information",
+    },
+    "Gweru": {
+        "db": "GWERU-2019", "ip": "10.10.214.2",
+        "posted_table": "BALMAIN STORES GWERU - 2019$Posted POS Document",
+        "fiscal_table": "BALMAIN STORES GWERU - 2019$Fiscal Day Entry",
+        "company_table": "BALMAIN STORES GWERU - 2019$Company Information",
+    },
+    "Hurudza": {
+        "db": "MSV-HURUDZA", "ip": "10.10.234.2",
+        "posted_table": "N Richards Msv Hurudza Centre$Posted POS Document",
+        "fiscal_table": "N Richards Msv Hurudza Centre$Fiscal Day Entry",
+        "company_table": "N Richards Msv Hurudza Centre$Company Information",
+    },
+    "Jerera": {
+        "db": "JERERA-2024", "ip": "10.10.121.2",
+        "posted_table": "N RICHARDS JERERA - 2024$Posted POS Document",
+        "fiscal_table": "N RICHARDS JERERA - 2024$Fiscal Day Entry",
+        "company_table": "N RICHARDS JERERA - 2024$Company Information",
+    },
+    "Kadoma": {
+        "db": "Kadoma-2019", "ip": "10.10.182.2",
+        "posted_table": "N RICHARDS KADOMA - 2019$Posted POS Document",
+        "fiscal_table": "N RICHARDS KADOMA - 2019$Fiscal Day Entry",
+        "company_table": "N RICHARDS KADOMA - 2019$Company Information",
+    },
+    "Karoi": {
+        "db": "Karoi", "ip": "10.10.116.2",
+        "posted_table": "Norich Sales - Karoi$Posted POS Document",
+        "fiscal_table": "Norich Sales - Karoi$Fiscal Day Entry",
+        "company_table": "Norich Sales - Karoi$Company Information",
+    },
+    "Kwekwe": {
+        "db": "KWEKWEWS", "ip": "10.10.39.2",
+        "posted_table": "BALMAIN STORES - KWEKWE W_SALE$Posted POS Document",
+        "fiscal_table": "BALMAIN STORES - KWEKWE W_SALE$Fiscal Day Entry",
+        "company_table": "BALMAIN STORES - KWEKWE W_SALE$Company Information",
+    },
+    "Marondera": {
+        "db": "Marond-2024", "ip": "10.10.160.2",
+        "posted_table": "Norich Sales Marondera - 2024$Posted POS Document",
+        "fiscal_table": "Norich Sales Marondera - 2024$Fiscal Day Entry",
+        "company_table": "Norich Sales Marondera - 2024$Company Information",
+    },
+    "Masvingo Cash and Carry": {
+        "db": "CC-2024", "ip": "10.10.45.2",
+        "posted_table": "N RICHARDS CASH & CARRY - 2024$Posted POS Document",
+        "fiscal_table": "N RICHARDS CASH & CARRY - 2024$Fiscal Day Entry",
+        "company_table": "N RICHARDS CASH & CARRY - 2024$Company Information",
+    },
+    "Masvingo HW": {
+        "db": "MSVHW-2019", "ip": "10.10.1.5",
+        "posted_table": "N Richards Masvingo HW - 2019$Posted POS Document",
+        "fiscal_table": "N Richards Masvingo HW - 2019$Fiscal Day Entry",
+        "company_table": "N Richards Masvingo HW - 2019$Company Information",
+    },
+    "Masvingo Wholesale": {
+        "db": "WS-2024", "ip": "10.10.128.2",
+        "posted_table": "N RICHARDS MASVINGO WS - 2024$Posted POS Document",
+        "fiscal_table": "N RICHARDS MASVINGO WS - 2024$Fiscal Day Entry",
+        "company_table": "N RICHARDS MASVINGO WS - 2024$Company Information",
+    },
+    "Mpandawana": {
+        "db": "Mpan-2024", "ip": "10.10.223.2",
+        "posted_table": "N RICHARDS MUPANDAWANA- 2024$Posted POS Document",
+        "fiscal_table": "N RICHARDS MUPANDAWANA- 2024$Fiscal Day Entry",
+        "company_table": "N RICHARDS MUPANDAWANA- 2024$Company Information",
+    },
+    "Nyika": {
+        "db": "NYIKA-2024", "ip": "10.10.235.2",
+        "posted_table": "N RICHARDS NYIKA WS - 2024$Posted POS Document",
+        "fiscal_table": "N RICHARDS NYIKA WS - 2024$Fiscal Day Entry",
+        "company_table": "N RICHARDS NYIKA WS - 2024$Company Information",
+    },
+    "Rusape": {
+        "db": "Rusape-2022", "ip": "10.10.20.2",
+        "posted_table": "NORICH SALES RUSAPE - 2019$Posted POS Document",
+        "fiscal_table": "NORICH SALES RUSAPE - 2019$Fiscal Day Entry",
+        "company_table": "NORICH SALES RUSAPE - 2019$Company Information",
+    },
+    "Zvishavane": {
+        "db": "ZVISH-2019", "ip": "10.10.157.2",
+        "posted_table": "N Richards Zvishavane - 2019$Posted POS Document",
+        "fiscal_table": "N Richards Zvishavane - 2019$Fiscal Day Entry",
+        "company_table": "N Richards Zvishavane - 2019$Company Information",
+    },
 }
 
 class FDMSGuardApp:
@@ -483,7 +628,7 @@ class FDMSGuardApp:
         # Grab IP directly from dict, bypassing the UI
         ip    = BRANCH_CONFIG[branch]["ip"]
         db    = BRANCH_CONFIG[branch]["db"]
-        table = BRANCH_CONFIG[branch]["table"]
+        table = BRANCH_CONFIG[branch]["posted_table"]
 
         self._set_status("Connecting to SQL server…")
         self._log(f"Querying [{db}] for Fiscal Day {f_day}...")

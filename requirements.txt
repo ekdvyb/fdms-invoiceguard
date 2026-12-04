@@ -1,3 +1,5 @@
 requests>=2.31
 pyodbc>=5.0
 xlsxwriter>=3.1
+openpyxl>=3.1
+pandas>=2.0

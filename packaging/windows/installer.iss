@@ -1,6 +1,8 @@
 ; Inno Setup 6 script - one-file installer for FDMS InvoiceGuard
 #define AppName "FDMS InvoiceGuard"
-#define AppVer  "4.3"
+#ifndef AppVer
+#define AppVer  "4.5"
+#endif
 [Setup]
 AppId={{6C1F5D0E-5B0A-4E0B-9B52-FD35A1E0C0A4}
 AppName={#AppName}

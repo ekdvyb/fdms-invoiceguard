@@ -5,7 +5,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VER="${VERSION:-$(git -C "$ROOT" describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')}"
-[ -n "$VER" ] || { echo "Set VERSION=4.3" >&2; exit 1; }
+[ -n "$VER" ] || { echo "Set VERSION=4.5" >&2; exit 1; }
 OUT="$ROOT/dist/release"
 mkdir -p "$OUT"
 

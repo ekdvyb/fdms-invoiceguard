@@ -1,5 +1,5 @@
 Name:           fdms-invoiceguard
-Version:        %{?ver}%{!?ver:4.3}
+Version:        %{?ver}%{!?ver:4.5}
 Release:        1%{?dist}
 Summary:        FDMS InvoiceGuard - fiscal day invoice validator
 License:        Proprietary
@@ -65,6 +65,12 @@ fi
 /usr/share/doc/fdms-invoiceguard
 
 %changelog
+* Fri Dec 04 2026 ZEROBUG INC <support@zerobug.invalid> - 4.5-1
+- Rebuilt release from the active modular desktop app and aligned the root
+  PyInstaller spec with the Windows/Linux v4.5 package target.
+- Retained the v4.3 fiscal-day selection, branch fallbacks, submission checks,
+  responsive UI, and verified 29-branch configuration.
+
 * Tue Nov 24 2026 ZEROBUG INC <support@zerobug.invalid> - 4.3-1
 - Corrected republish: Zvishavane uses the N Richards Zvishavane - 2019 table
   prefix, and both Chipinge branches use the confirmed CHIPINGE spelling.
