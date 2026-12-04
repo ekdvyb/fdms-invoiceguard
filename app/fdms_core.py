@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 APP_NAME = "FDMS InvoiceGuard"
-APP_VERSION = "v4.7"
+APP_VERSION = "v4.8"
 DEVELOPER = "ZEROBUG INC"
 SLUG = "fdms-invoiceguard"
 
@@ -361,6 +361,10 @@ def kyc_exemption_label(value) -> str:
     return "Unknown"
 
 
+def customer_number_key(value) -> str:
+    return "" if value is None else str(value).strip().casefold()
+
+
 def offline_flag(value) -> bool:
     """Interpret a value from the Company Information 'offline' column."""
     if value is None:
@@ -668,22 +672,24 @@ class BranchSession:
         out = {}
         for i in range(0, len(numbers), 200):
             chunk = numbers[i:i + 200]
-            placeholders = ",".join("?" for _ in chunk)
+            placeholders = ",".join("UPPER(?)" for _ in chunk)
             cur = self.connect().cursor()
             cur.execute(
                 f"SELECT {self._customer_select_fields()} FROM {q(self.customer_table)} WITH (NOLOCK) "
-                f"WHERE CAST({q(no_col)} AS NVARCHAR(255)) IN ({placeholders})",
+                f"WHERE UPPER(LTRIM(RTRIM(CAST({q(no_col)} AS NVARCHAR(255))))) "
+                f"IN ({placeholders})",
                 *chunk,
             )
             for row in cur.fetchall():
                 record = self._customer_record(row)
-                out[record["No_"].casefold()] = record
+                out[customer_number_key(record["No_"])] = record
         return out
 
     def enrich_invoice_customers(self, invoices: list[dict[str, str]]) -> str:
         blank = {key: "" for key in CUSTOMER_FIELD_ALIASES}
         try:
-            customers = self.customers_by_numbers([row.get("Client Code", "") for row in invoices])
+            customers = self.customers_by_numbers(
+                [row.get("Sell-to_Buy-from No_", "") for row in invoices])
         except Exception as e:  # noqa: BLE001 - scanning can proceed; the report records the lookup failure
             detail = str(e) if isinstance(e, BranchError) else self.safe(e)
             for invoice in invoices:
@@ -694,8 +700,16 @@ class BranchSession:
 
         missing_fields = [key for key, col in self.customer_columns.items() if not col]
         missing_customers = 0
+        missing_numbers = 0
         for invoice in invoices:
-            customer = customers.get(invoice.get("Client Code", "").casefold())
+            customer_number = customer_number_key(invoice.get("Sell-to_Buy-from No_", ""))
+            if not customer_number:
+                missing_numbers += 1
+                invoice.update(blank)
+                invoice["LE KYC Exemption"] = "Unknown"
+                invoice["Customer Match"] = "Missing Sell-to_Buy-from No_"
+                continue
+            customer = customers.get(customer_number)
             if customer is None:
                 missing_customers += 1
                 invoice.update(blank)
@@ -707,8 +721,10 @@ class BranchSession:
         warnings = []
         if missing_fields:
             warnings.append("Customer table is missing columns: " + ", ".join(missing_fields))
+        if missing_numbers:
+            warnings.append(f"{missing_numbers} invoice(s) had no Sell-to_Buy-from No_ value")
         if missing_customers:
-            warnings.append(f"{missing_customers} client code(s) had no matching Customer record")
+            warnings.append(f"{missing_customers} sell-to/buy-from number(s) had no matching Customer record")
         return "; ".join(warnings)
 
     def resolve_posted_table(self) -> str:
@@ -829,17 +845,23 @@ class BranchSession:
         return out
 
     def qr_invoices(self, day_no: str) -> list[dict[str, str]]:
-        """Return each stored receipt URL with its Posted POS client code."""
+        """Return each receipt URL with its Posted POS client and customer numbers."""
         cols = self._columns_of(self.posted_table)
         qr_col = _find_column(cols, ("FDMS QR Code",))
         client_col = _find_column(cols, ("Client Code",))
+        customer_no_col = _find_column(cols, ("Sell-to_Buy-from No_", "Sell-to Buy-from No_"))
         if not qr_col:
             raise BranchError(f"Could not find the FDMS QR Code column in '{self.posted_table}'.")
         if not client_col:
             raise BranchError(f"Could not find the Client Code column in '{self.posted_table}'. "
                               "Client codes are required to identify invalid invoices.")
+        customer_no_expr = (
+            f"CAST({q(customer_no_col)} AS NVARCHAR(MAX))"
+            if customer_no_col else "CAST(NULL AS NVARCHAR(MAX))"
+        )
         sql = (
-            f"SELECT CAST({q(qr_col)} AS NVARCHAR(MAX)), CAST({q(client_col)} AS NVARCHAR(MAX)) "
+            f"SELECT CAST({q(qr_col)} AS NVARCHAR(MAX)), CAST({q(client_col)} AS NVARCHAR(MAX)), "
+            f"{customer_no_expr} "
             f"FROM {q(self.posted_table)} WITH (NOLOCK) "
             f"WHERE {q('FDMS Fiscal Day No_')} = ? AND {q(qr_col)} IS NOT NULL "
             f"AND DATALENGTH({q(qr_col)}) > 0"
@@ -852,14 +874,19 @@ class BranchSession:
                 cur.execute(
                     sql.replace(f"DATALENGTH({q(qr_col)}) > 0", f"LEN({q(qr_col)}) > 0"), str(day_no))
             except Exception as e:
-                raise BranchError(f"Could not read receipt URLs and Client Code from "
+                raise BranchError(f"Could not read receipt URLs and invoice codes from "
                                   f"'{self.posted_table}': {self.safe(e)}") from e
         out = []
         for row in cur.fetchall():
             url = str(row[0]).strip() if row[0] else ""
             if url:
                 code = "" if row[1] is None else str(row[1]).strip()
-                out.append({"URL": url, "Client Code": code})
+                customer_no = "" if row[2] is None else str(row[2]).strip()
+                out.append({
+                    "URL": url,
+                    "Client Code": code,
+                    "Sell-to_Buy-from No_": customer_no,
+                })
         return out
 
     def qr_urls(self, day_no: str) -> list[str]:

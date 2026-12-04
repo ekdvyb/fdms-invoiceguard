@@ -44,7 +44,9 @@ class FakeCursor:
             urls = self.db.urls.get(str(params[0]), [])
             if "CLIENT CODE" in s.upper():
                 t = next(t for t in self.db.tables if f"[{t}]" in s)
-                self.rows = [(u, self.db.client_codes.get((t, u), self.db.client_codes.get(u, "")))
+                self.rows = [
+                    (u, self.db.client_codes.get((t, u), self.db.client_codes.get(u, "")),
+                     self.db.sell_to_numbers.get((t, u), self.db.sell_to_numbers.get(u, "")))
                              for u in urls]
             else:
                 self.rows = [(u,) for u in urls]
@@ -70,10 +72,12 @@ class FakeConn:
     def close(self): pass
 
 class FakeDB:
-    def __init__(self, tables, counts=None, urls=None, exports=None, client_codes=None, customer_rows=None):
+    def __init__(self, tables, counts=None, urls=None, exports=None, client_codes=None,
+                 customer_rows=None, sell_to_numbers=None):
         self.tables, self.counts, self.urls = tables, counts or {}, urls or {}
         self.exports, self.client_codes = exports or {}, client_codes or {}
         self.customer_rows = customer_rows or {}
+        self.sell_to_numbers = sell_to_numbers or {}
         self.log, self.updates = [], []
 
 def install(db):
@@ -190,7 +194,8 @@ class T(unittest.TestCase):
 
     def test_urls_and_report(self):
         db = FakeDB({**text_table([(1, "x")]),
-                     CFG["posted_table"]: {"cols": ["FDMS Fiscal Day No_", "FDMS QR Code", "Client Code"],
+                     CFG["posted_table"]: {"cols": ["FDMS Fiscal Day No_", "FDMS QR Code", "Client Code",
+                                                    "Sell-to_Buy-from No_"],
                                            "rows": []}},
                     urls={"1": ["fdms.zimra.co.zw/abc", " ", "def"]},
                     client_codes={"fdms.zimra.co.zw/abc": "C100"})
@@ -456,20 +461,25 @@ class T(unittest.TestCase):
 
     def test_qr_invoice_rows_include_client_codes(self):
         table = "X$Posted POS Document"
-        db = FakeDB({table: {"cols": ["FDMS Fiscal Day No_", "FDMS QR Code", "Client Code"], "rows": []}},
+        db = FakeDB({table: {"cols": ["FDMS Fiscal Day No_", "FDMS QR Code", "Client Code",
+                                      "Sell-to_Buy-from No_"], "rows": []}},
                     urls={"7": ["https://fdms.zimra.co.zw/one", "https://fdms.zimra.co.zw/two"]},
                     client_codes={(table, "https://fdms.zimra.co.zw/one"): "CLIENT-1",
-                                  (table, "https://fdms.zimra.co.zw/two"): "CLIENT-2"})
+                                  (table, "https://fdms.zimra.co.zw/two"): "CLIENT-2"},
+                    sell_to_numbers={(table, "https://fdms.zimra.co.zw/one"): "CUSTOMER-1",
+                                     (table, "https://fdms.zimra.co.zw/two"): "CUSTOMER-2"})
         rows = self._session_with_posted_tables(db, table, []).qr_invoices("7")
         self.assertEqual(rows, [
-            {"URL": "https://fdms.zimra.co.zw/one", "Client Code": "CLIENT-1"},
-            {"URL": "https://fdms.zimra.co.zw/two", "Client Code": "CLIENT-2"},
+            {"URL": "https://fdms.zimra.co.zw/one", "Client Code": "CLIENT-1",
+             "Sell-to_Buy-from No_": "CUSTOMER-1"},
+            {"URL": "https://fdms.zimra.co.zw/two", "Client Code": "CLIENT-2",
+             "Sell-to_Buy-from No_": "CUSTOMER-2"},
         ])
 
     def test_customer_lookup_and_invoice_enrichment(self):
         table = "X$Customer"
         customer = {
-            "No_": "CLIENT-1", "Name": "Acme Hardware", "Phone No_": "+263 77 123 4567",
+            "No_": " client-1 ", "Name": "Acme Hardware", "Phone No_": "+263 77 123 4567",
             "E-Mail": "accounts@example.test", "Currency Code": "USD",
             "VAT Registration No_": "VAT-101", "Taxpayer Identification No_": "TIN-202",
             "Exempt LE KYC Documents": "1",
@@ -477,13 +487,18 @@ class T(unittest.TestCase):
         db = FakeDB({table: {"cols": list(customer), "rows": []}}, customer_rows={table: [customer]})
         s = self._session_with_posted_tables(db, "X$Posted POS Document", [])
         found = s.search_customers("acme")
-        self.assertEqual(found[0]["No_"], "CLIENT-1")
+        self.assertEqual(found[0]["No_"], "client-1")
         self.assertEqual(found[0]["LE KYC Exemption"], "Exempt")
         self.assertEqual(core.kyc_exemption_label(0), "Not exempt")
-        invoices = [{"URL": "https://receipt/1", "Client Code": "CLIENT-1"}]
+        invoices = [{"URL": "https://receipt/1", "Client Code": "POS-CODE-DIFFERENT",
+                     "Sell-to_Buy-from No_": "CLIENT-1 "}]
         self.assertEqual(s.enrich_invoice_customers(invoices), "")
         self.assertEqual(invoices[0]["Taxpayer Identification No_"], "TIN-202")
         self.assertEqual(invoices[0]["Customer Match"], "Found")
+        self.assertTrue(any(
+            "UPPER(LTRIM(RTRIM(CAST([No_] AS NVARCHAR(255))))) IN (UPPER(?))" in sql
+            for sql in db.log
+        ))
 
     def test_export_check_finds_data_in_historical_table_when_primary_is_empty(self):
         cols = ["FDMS Fiscal Day No_", "FDMS QR Code", "FDMS Exported to Zimra"]

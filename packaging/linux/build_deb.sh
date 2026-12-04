@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds dist/fdms-invoiceguard_<ver>_all.deb  (architecture independent; works on Debian 12+/Ubuntu 22.04+)
 set -euo pipefail
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; VER="${VERSION:-4.7}"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; VER="${VERSION:-4.8}"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 bash "$ROOT/packaging/linux/stage.sh" "$T/pkg"
 install -d "$T/pkg/DEBIAN" "$ROOT/dist"
