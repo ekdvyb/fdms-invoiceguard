@@ -1,5 +1,5 @@
 Name:           fdms-invoiceguard
-Version:        %{?ver}%{!?ver:4.6}
+Version:        %{?ver}%{!?ver:4.7}
 Release:        1%{?dist}
 Summary:        FDMS InvoiceGuard - fiscal day invoice validator
 License:        Proprietary
@@ -65,6 +65,10 @@ fi
 /usr/share/doc/fdms-invoiceguard
 
 %changelog
+* Fri Dec 04 2026 ZEROBUG INC <support@zerobug.invalid> - 4.7-1
+- Add a large customer details dialog to the customer lookup, accessible from
+  selected search results and by double-clicking a result.
+
 * Fri Dec 04 2026 ZEROBUG INC <support@zerobug.invalid> - 4.6-1
 - Recognize the branch export flag spelling "FDMS EPORTED TO ZIMRA" and block
   scans unless every invoice is confirmed exported.

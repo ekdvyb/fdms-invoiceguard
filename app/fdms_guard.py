@@ -1293,8 +1293,14 @@ class App:
     def _build_customer_lookup(self, parent):
         controls = tk.Frame(parent, bg=C_BG)
         controls.pack(fill="x", padx=12, pady=(12, 6))
-        tk.Label(controls, text="Find by customer name or number", font=self.F(9, True),
-                 bg=C_BG, fg=C_SUB).pack(anchor="w")
+        heading = tk.Frame(controls, bg=C_BG)
+        heading.pack(fill="x")
+        tk.Label(heading, text="Find by customer name or number", font=self.F(9, True),
+                 bg=C_BG, fg=C_SUB).pack(side="left")
+        self.btn_customer_details = self.btn(
+            heading, "Full customer details", self._open_customer_details)
+        self.btn_customer_details.pack(side="right")
+        self.btn_customer_details.config(state="disabled")
         self.customer_search_var = tk.StringVar()
         self.customer_search_var.trace_add("write", self._queue_customer_search)
         self.customer_search_entry = tk.Entry(
@@ -1321,6 +1327,7 @@ class App:
         scroll.pack(side="right", fill="y", padx=(0, 8), pady=(4, 8))
         self.customer_tree.pack(fill="both", expand=True, padx=(12, 0), pady=(4, 8))
         self.customer_tree.bind("<<TreeviewSelect>>", self._on_customer_select)
+        self.customer_tree.bind("<Double-1>", self._open_customer_details)
 
         card = tk.LabelFrame(parent, text="Customer card", bg=C_BG, fg=C_ACCENT,
                              font=self.F(9, True), padx=10, pady=6)
@@ -1355,6 +1362,7 @@ class App:
         for item in self.customer_tree.get_children():
             self.customer_tree.delete(item)
         self.customer_search_results.clear()
+        self.btn_customer_details.config(state="disabled")
         self._show_customer_card({})
         if not self.branch:
             self.customer_status.set("Select a branch before searching.")
@@ -1417,7 +1425,50 @@ class App:
     def _on_customer_select(self, _event=None):
         selection = self.customer_tree.selection()
         if selection:
+            self.btn_customer_details.config(state="normal")
             self._show_customer_card(self.customer_search_results.get(selection[0], {}))
+        else:
+            self.btn_customer_details.config(state="disabled")
+
+    def _open_customer_details(self, _event=None):
+        selection = self.customer_tree.selection()
+        if not selection:
+            return
+        record = self.customer_search_results.get(selection[0], {})
+        title = record.get("Name") or record.get("No_") or "Customer"
+        dialog = self._dialog(f"Customer details - {title}", 900, 640)
+        tk.Label(dialog, text="Full customer record", font=self.F(16, True),
+                 bg=C_PANEL, fg=C_TEXT).pack(anchor="w", padx=26, pady=(20, 2))
+        tk.Label(dialog, text=f"{record.get('No_', '')}  |  {record.get('Name', '')}",
+                 font=self.F(10), bg=C_PANEL, fg=C_SUB).pack(anchor="w", padx=26, pady=(0, 14))
+
+        body = tk.Frame(dialog, bg=C_PANEL)
+        body.pack(fill="both", expand=True, padx=26)
+        body.columnconfigure(1, weight=1)
+        fields = (
+            ("Customer No_", "No_"),
+            ("Name", "Name"),
+            ("Phone Number", "Phone Number"),
+            ("E-Mail", "E-Mail"),
+            ("Currency Code", "Currency Code"),
+            ("VAT Registration No_", "VAT Registration No_"),
+            ("Taxpayer Identification No_", "Taxpayer Identification No_"),
+            ("Exempt LE KYC Documents", "Exempt LE KYC Documents"),
+            ("LE KYC Exemption", "LE KYC Exemption"),
+        )
+        for row, (label, key) in enumerate(fields):
+            tk.Label(body, text=label, font=self.F(9, True), bg=C_PANEL, fg=C_SUB,
+                     anchor="nw", width=28).grid(row=row, column=0, sticky="nw", pady=7)
+            value = record.get(key) or "—"
+            if key == "Exempt LE KYC Documents" and value != "—":
+                value = f"{value}  ({record.get('LE KYC Exemption', 'Unknown')})"
+            tk.Label(body, text=value, font=self.F(10), bg=C_PANEL, fg=C_TEXT,
+                     anchor="nw", justify="left", wraplength=600).grid(
+                         row=row, column=1, sticky="ew", pady=7, padx=(8, 0))
+
+        footer = tk.Frame(dialog, bg=C_PANEL)
+        footer.pack(fill="x", padx=26, pady=(12, 20))
+        self.btn(footer, "Close", dialog.destroy).pack(side="right")
 
     def _show_customer_card(self, record):
         for key, var in self.customer_card_values.items():

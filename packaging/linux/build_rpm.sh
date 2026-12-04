@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds dist/fdms-invoiceguard-<ver>.noarch.rpm  (Fedora 38+, RHEL/Rocky/Alma 9 with EPEL for python3-pyodbc)
 set -euo pipefail
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; VER="${VERSION:-4.6}"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; VER="${VERSION:-4.7}"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 bash "$ROOT/packaging/linux/stage.sh" "$T/root"
 rm -f "$T/root/usr/share/doc/fdms-invoiceguard/.keep"

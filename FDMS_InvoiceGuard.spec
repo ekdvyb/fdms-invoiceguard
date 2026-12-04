@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-# Keep this legacy entry point aligned with the active v4.6 Windows build spec.
+# Keep this legacy entry point aligned with the active v4.7 Windows build spec.
 import os
 
 ROOT = os.path.abspath(SPECPATH)

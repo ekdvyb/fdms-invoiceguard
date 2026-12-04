@@ -1,4 +1,4 @@
-# FDMS InvoiceGuard v4.6
+# FDMS InvoiceGuard v4.7
 ZEROBUG INC
 
 A desktop app for Windows, Debian/Ubuntu and Fedora/RHEL. You pick a **branch**. It connects, reads that branch's *Fiscal Day Entry* table, works out which fiscal day needs verifying, checks every invoice of that day with ZIMRA, and writes an Excel report. Every day is tagged with its **Reconciliation Mode** (auto / manual / auto-close failed).
@@ -9,10 +9,10 @@ Pre-built packages are published on the [Releases](../../releases/latest) page:
 
 | Platform | Asset | Install |
 |---|---|---|
-| Windows 10/11 (64-bit) | `FDMS_InvoiceGuard_Setup_4.6.exe` | Run the installer |
-| Debian / Ubuntu | `fdms-invoiceguard_4.6_all.deb` | `sudo apt install ./fdms-invoiceguard_4.6_all.deb` |
-| Fedora / RHEL / Rocky / Alma | `fdms-invoiceguard-4.6.noarch.rpm` | `sudo dnf install ./fdms-invoiceguard-4.6.noarch.rpm` |
-| Source | `FDMS_InvoiceGuard_v4.6_source.zip` | Complete v4.6 source tree |
+| Windows 10/11 (64-bit) | `FDMS_InvoiceGuard_Setup_4.7.exe` | Run the installer |
+| Debian / Ubuntu | `fdms-invoiceguard_4.7_all.deb` | `sudo apt install ./fdms-invoiceguard_4.7_all.deb` |
+| Fedora / RHEL / Rocky / Alma | `fdms-invoiceguard-4.7.noarch.rpm` | `sudo dnf install ./fdms-invoiceguard-4.7.noarch.rpm` |
+| Source | `FDMS_InvoiceGuard_v4.7_source.zip` | Complete v4.7 source tree |
 
 After installing on Linux, run `sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh` once to add the Microsoft ODBC Driver 18 for SQL Server.
 
@@ -46,7 +46,7 @@ a failed day whose mode is auto is highlighted as **Auto · failed**.
 Branch overrides: put a `branches.json` in the app's config folder (`%APPDATA%\FDMS_InvoiceGuard` or `~/.config/fdms-invoiceguard`) and it wins over the bundled one.
 
 ### Customer lookup and invoice reports
-The **Customers** lookup searches the selected branch's `$Customer` table as you type. It is read-only and shows the customer number, name, phone, email, currency, VAT registration number, taxpayer identification number, and LE KYC exemption status. From a failed invoice, select **View customer card** to look up that invoice's client code.
+The **Customers** lookup searches the selected branch's `$Customer` table as you type. It is read-only and shows the customer number, name, phone, email, currency, VAT registration number, taxpayer identification number, and LE KYC exemption status. Select a result and use **Full customer details**, or double-click it, to open a large details window. From a failed invoice, select **View customer card** to look up that invoice's client code.
 
 Both valid and invalid invoice sheets include the client code and customer details. `Exempt LE KYC Documents` value `0` is shown as **Not exempt**; `1` is shown as **Exempt**. The report summary identifies the customer table and notes incomplete lookups.
 
@@ -77,7 +77,7 @@ Each branch also has a `$Company Information` table (`company_table` in `branche
 SQL authentication is requested on **every branch switch** (the v4.1 behaviour). The username and password are used for that connection only — they are never cached or written to `settings.json`.
 
 ### Submission check and report accuracy
-Before reading QR codes, the app reads `[FDMS Exported to Zimra]` from the branch's Posted POS Document table (using `posted_table_alts` if the configured name does not exist). **Every invoice that is not positively flagged as exported counts as not submitted** — even a single one blocks the scan with a *Not submitted to ZIMRA* dialog, in both the GUI and the CLI. If the flag column cannot be read at all, the app says so instead of silently assuming the day was submitted, and still verifies every receipt. The Excel report's SUMMARY records **ZIMRA submission**, **Exported to ZIMRA**, **Not exported** and the **Posted POS table** used.
+Before reading QR codes, the app reads `[FDMS Exported to Zimra]` (also accepting the database spelling `[FDMS Eported to Zimra]`) from the branch's Posted POS Document table. **Every invoice that is not positively flagged as exported counts as not submitted** — even a single one blocks the scan with a *Not submitted to ZIMRA* dialog, in both the GUI and the CLI. If the flag column cannot be read, the app blocks the scan and explains that submission status could not be verified. The Excel report's SUMMARY records **ZIMRA submission**, **Exported to ZIMRA**, **Not exported** and the **Posted POS table** used.
 
 Receipt classification is strict: `NOT FOUND`, `NOT VALID`, validation errors and invalid receipts are failures before any positive match is considered; `INVOICE IS VALID` is the only unambiguous pass. Ambiguous or "valid-looking" error pages can never be counted as valid.
 
@@ -92,17 +92,17 @@ The layout reflows instead of clipping: the branch rail collapses on narrow wind
 
 ## Install
 ### Windows
-On a Windows PC with Python 3.10+ (64-bit): double-click `packaging\windows\build_windows.bat`. It produces `dist\FDMS_InvoiceGuard\FDMS_InvoiceGuard.exe` and, if Inno Setup 6 is installed, `dist\FDMS_InvoiceGuard_Setup_4.6.exe`. The package excludes pandas; Windows' built-in "SQL Server" ODBC driver is enough.
+On a Windows PC with Python 3.10+ (64-bit): double-click `packaging\windows\build_windows.bat`. It produces `dist\FDMS_InvoiceGuard\FDMS_InvoiceGuard.exe` and, if Inno Setup 6 is installed, `dist\FDMS_InvoiceGuard_Setup_4.7.exe`. The package excludes pandas; Windows' built-in "SQL Server" ODBC driver is enough.
 
 ### Debian / Ubuntu
 ```
-sudo apt install ./fdms-invoiceguard_4.6_all.deb
+sudo apt install ./fdms-invoiceguard_4.7_all.deb
 sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh   # Microsoft ODBC Driver 18 (needed on Linux)
 fdms-invoiceguard                                              # or the menu entry
 ```
 ### Fedora / RHEL / Rocky / Alma
 ```
-sudo dnf install ./fdms-invoiceguard-4.6.noarch.rpm
+sudo dnf install ./fdms-invoiceguard-4.7.noarch.rpm
 sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh
 ```
 (RHEL-family needs EPEL for `python3-pyodbc`.) The SQL login is requested when you pick a branch and again on every branch switch; it is never saved to disk.
