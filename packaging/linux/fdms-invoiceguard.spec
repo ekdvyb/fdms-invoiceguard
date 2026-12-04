@@ -1,5 +1,5 @@
 Name:           fdms-invoiceguard
-Version:        %{?ver}%{!?ver:4.5}
+Version:        %{?ver}%{!?ver:4.6}
 Release:        1%{?dist}
 Summary:        FDMS InvoiceGuard - fiscal day invoice validator
 License:        Proprietary
@@ -65,6 +65,11 @@ fi
 /usr/share/doc/fdms-invoiceguard
 
 %changelog
+* Fri Dec 04 2026 ZEROBUG INC <support@zerobug.invalid> - 4.6-1
+- Recognize the branch export flag spelling "FDMS EPORTED TO ZIMRA" and block
+  scans unless every invoice is confirmed exported.
+- Add read-only customer lookup and include client/customer details in reports.
+
 * Fri Dec 04 2026 ZEROBUG INC <support@zerobug.invalid> - 4.5-1
 - Rebuilt release from the active modular desktop app and aligned the root
   PyInstaller spec with the Windows/Linux v4.5 package target.

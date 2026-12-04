@@ -104,6 +104,8 @@ class App:
         self.company_state: dict[str, bool] = {}
         self.company_gen = 0
         self.company_busy = False
+        self.customer_search_after = None
+        self.customer_search_results: dict[str, dict[str, str]] = {}
 
         # responsive / interaction state
         self.side_visible = True
@@ -273,6 +275,9 @@ class App:
         actions = tk.Frame(topwrap, bg=C_BG)
         actions.pack(side="right")
         self.actions = actions
+        self.btn_customer_lookup = self.btn(actions, "Customers", lambda: self.notebook.select(self.customer_tab))
+        self.btn_customer_lookup.pack(side="right", padx=(0, 10))
+        self.btn_customer_lookup.config(state="disabled")
         self.btn_refresh = self.btn(actions, "↻  Re-check", self.refresh)
         self.btn_refresh.pack(side="right")
         self.btn_refresh.config(state="disabled")
@@ -354,6 +359,7 @@ class App:
 
         nb = ttk.Notebook(main)
         nb.pack(fill="both", expand=True, padx=26, pady=(14, 22))
+        self.notebook = nb
         logf = tk.Frame(nb, bg=C_BG)
         nb.add(logf, text="Activity")
         self.log = tk.Text(logf, bg=C_BG, fg=C_SUB, font=self.FM(9), relief="flat", state="disabled", wrap="word",
@@ -364,17 +370,30 @@ class App:
 
         badf = tk.Frame(nb, bg=C_BG)
         nb.add(badf, text="Failed invoices")
-        self.tree = ttk.Treeview(badf, columns=("err", "url"), show="headings", selectmode="extended")
+        bad_header = tk.Frame(badf, bg=C_BG)
+        bad_header.pack(fill="x", padx=10, pady=(8, 4))
+        tk.Label(bad_header, text="Failed invoice details", font=self.F(9, True), bg=C_BG, fg=C_SUB).pack(side="left")
+        self.btn_view_customer = self.btn(bad_header, "View customer card", self._view_failed_customer)
+        self.btn_view_customer.pack(side="right")
+        self.btn_view_customer.config(state="disabled")
+        self.tree = ttk.Treeview(badf, columns=("err", "url", "client"), show="headings", selectmode="extended")
         self.tree.heading("err", text="Why it failed")
         self.tree.heading("url", text="Receipt URL")
-        self.tree.column("err", width=360)
-        self.tree.column("url", width=420)
+        self.tree.heading("client", text="CLIENT CODE")
+        self.tree.column("err", width=300)
+        self.tree.column("url", width=360)
+        self.tree.column("client", width=140)
         ts = ttk.Scrollbar(badf, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=ts.set)
         ts.pack(side="right", fill="y")
         self.tree.pack(fill="both", expand=True)
         self.tree.bind("<Control-c>", self._copy_selected)
         self.tree.bind("<Double-1>", lambda e: self._open_row())
+        self.tree.bind("<<TreeviewSelect>>", self._on_failed_select)
+
+        self.customer_tab = tk.Frame(nb, bg=C_BG)
+        nb.add(self.customer_tab, text="Customer lookup")
+        self._build_customer_lookup(self.customer_tab)
         self.log_w(f"{APP_NAME} {APP_VERSION} ready.", "dim")
         tk.Label(main, text="F11  full screen   ·   Esc  exit full screen   ·   Ctrl+C  copy failed invoices",
                  font=self.F(8), bg=C_BG, fg=C_MUTED).pack(anchor="w", padx=26, pady=(0, 10))
@@ -546,8 +565,13 @@ class App:
         self._set_banner(f"Connecting to {name} and reading its fiscal day history…", "none")
         self.btn_scan.config(state="disabled", text="  Connecting…  ")
         self.btn_refresh.config(state="disabled")
+        self.btn_customer_lookup.config(state="disabled")
         self.btn_company.config(state="disabled", text="  Reading status…  ")
         self.lbl_company.config(text="Branch: …", fg=C_MUTED)
+        if hasattr(self, "customer_search_var"):
+            self.customer_search_var.set("")
+            self.customer_status.set("Connecting to the selected branch…")
+            self._show_customer_card({})
         self.log_w(f"Switching to {name}…", "info")
         self._start_pulse()
         threading.Thread(target=self._switch_thread, args=(gen, name), daemon=True).start()
@@ -701,6 +725,7 @@ class App:
         n = self.settings["history_days"]
         self._render_cards()
         self._set_chip("● Connected", C_OK)
+        self.btn_customer_lookup.config(state="normal")
         self.btn_refresh.config(state="normal")
         self._set_banner(dec.reason, dec.level if dec.level != "ok" else ("warn" if dec.target and dec.target.state == FAILED else "ok"))
         self._mark_branch(dec)
@@ -718,6 +743,7 @@ class App:
         was_switching = self._switching
         self._stop_pulse()
         self._set_chip("● Unreachable", C_BAD)
+        self.btn_customer_lookup.config(state="disabled")
         low = str(msg).lower()
         if "login" in low or "password" in low or "authentication" in low or "sa" in low and "login" in low or "access denied" in low:
             self._set_banner(f"Login failed for {self.branch}.\n{msg[:400]}", "err")
@@ -967,6 +993,7 @@ class App:
         self.cnt = {"done": 0, "valid": 0, "invalid": 0, "total": 0}
         self.pending_bad.clear()
         self.tree.delete(*self.tree.get_children())
+        self.btn_view_customer.config(state="disabled")
         self.v_total.set("0"); self.v_valid.set("0"); self.v_bad.set("0")
         self.prog.config(value=0, maximum=1)
         self.lbl_pct.config(text="0%")
@@ -990,7 +1017,7 @@ class App:
 
     def _scan_thread(self, name, day):
         sess = BranchSession(name, self.branches[name], self.settings, lambda m, t="info": self.q.put(("log", (m, t))))
-        urls: list[str] = []
+        invoices: list[dict[str, str]] = []
         chk: dict = {}
 
         def stopped_early():
@@ -1007,21 +1034,25 @@ class App:
             if stopped_early():
                 return
             if chk and chk.get("checked") is False:
-                self.q.put(("log", ("Submission flag unavailable - verifying every receipt against ZIMRA.", "warn")))
+                self.q.put(("scan_block_unverified", (name, day, chk.get("error", ""))))
+                return
             if chk and chk.get("ok") is False:
                 total = chk.get("not_exported") or chk.get("total") or 0
                 self.q.put(("scan_block", (name, day, total)))
                 return
             self.q.put(("log", (f"Reading QR codes for fiscal day {day}…", "info")))
-            urls = sess.qr_urls(day)
+            invoices = sess.qr_invoices(day)
             if stopped_early():
                 return
-            if not urls:
+            if not invoices:
                 raise BranchError(f"No FDMS QR codes stored for fiscal day {day}.")
+            customer_warning = sess.enrich_invoice_customers(invoices)
+            if customer_warning:
+                self.q.put(("log", (f"Customer details: {customer_warning}", "warn")))
             with self.lock:
-                self.cnt["total"] = len(urls)
-            self.q.put(("total", len(urls)))
-            self.q.put(("log", (f"{len(urls):,} receipts to verify with ZIMRA.", "ok")))
+                self.cnt["total"] = len(invoices)
+            self.q.put(("total", len(invoices)))
+            self.q.put(("log", (f"{len(invoices):,} receipts to verify with ZIMRA.", "ok")))
         except Exception as e:  # noqa: BLE001
             if self.abort.is_set():
                 self.q.put(("scan_done", (True, False)))
@@ -1034,16 +1065,18 @@ class App:
         session = core.make_session(int(self.settings["workers"]) + 5)
         workers = max(1, min(60, int(self.settings["workers"])))
         self.q.put(("stage", ("verifying", "●  Scanning", C_WARN,
-                              f"Scanning {name} · fiscal day {day} — verifying {len(urls):,} receipts with ZIMRA.", "warn")))
+                              f"Scanning {name} · fiscal day {day} — verifying {len(invoices):,} receipts with ZIMRA.", "warn")))
 
-        def work(u):
+        def work(invoice):
             while self.paused.is_set() and not self.abort.is_set():
                 time.sleep(0.15)
             if self.abort.is_set():
                 return None
-            r = core.verify_receipt(session, u, stop=self.abort, pause=self.paused)
+            r = core.verify_receipt(session, invoice["URL"], stop=self.abort, pause=self.paused)
             if r is None or r.get("Status") == "STOP":
                 return None
+            for field in ("Client Code",) + core.CUSTOMER_REPORT_FIELDS + ("Customer Match",):
+                r[field] = invoice.get(field, "")
             with self.lock:
                 self.cnt["done"] += 1
                 if r["Valid"]:
@@ -1055,7 +1088,7 @@ class App:
 
         results = []
         with ThreadPoolExecutor(max_workers=workers) as ex:
-            pending = {ex.submit(work, u) for u in urls}
+            pending = {ex.submit(work, invoice) for invoice in invoices}
             # Poll for completion in short slices so Stop is noticed immediately
             # instead of waiting for every queued receipt to finish.
             while pending and not self.abort.is_set():
@@ -1088,9 +1121,13 @@ class App:
                         "Exported to ZIMRA": exported,
                         "Not exported": not_exported,
                         "Posted POS table": chk.get("table") or sess.posted_table,
+                        "Customer table": sess.customer_table,
+                        "Customer lookup": "Complete" if not customer_warning else "Incomplete",
                         "Scan stopped early": "YES" if aborted else "no"}
                 if not chk.get("checked") and chk.get("error"):
                     meta["Submission check error"] = chk["error"]
+                if customer_warning:
+                    meta["Customer lookup details"] = customer_warning
                 core.write_report(Path(self.output_file), name, day, results, meta)
         except Exception as e:  # noqa: BLE001
             self.q.put(("scan_fail", f"Could not save the report: {e}"))
@@ -1186,6 +1223,8 @@ class App:
                     self._on_probe_err(*p)
                 elif kind == "zimra":
                     self._on_zimra(p)
+                elif kind == "customer_search":
+                    self._on_customer_search(*p)
                 elif kind == "company":
                     self._on_company(*p)
                 elif kind == "company_err":
@@ -1206,8 +1245,22 @@ class App:
                     self.log_w(f"Scan blocked: {btotal} invoice(s) for day {bday} not exported to ZIMRA.", "err")
                     messagebox.showerror("Not submitted to ZIMRA",
                         f"ERROR: {btotal} invoice(s) for Fiscal Day {bday} on {bname} have NOT been sent to ZIMRA.\n\n"
-                        "Column: [FDMS Exported to Zimra] = 0 (not submitted).\n\n"
+                        "Column: [FDMS EPORTED TO ZIMRA] = 0 (not submitted).\n\n"
                         "Submit/export these invoices to ZIMRA first, then scan again.", parent=self.root)
+                elif kind == "scan_block_unverified":
+                    self._reset_scan_ui()
+                    self._set_chip("● Blocked", C_BAD)
+                    bname, bday, detail = p
+                    self.log_w(f"Scan blocked: could not verify ZIMRA submission for day {bday}; "
+                               "no receipts were scanned.", "err")
+                    messagebox.showerror(
+                        "Submission check unavailable",
+                        f"Cannot confirm that invoices for Fiscal Day {bday} on {bname} were sent to ZIMRA.\n\n"
+                        "No receipts were scanned. The Posted POS Document table must contain the "
+                        "[FDMS EPORTED TO ZIMRA] export flag, with 1 meaning sent and 0 meaning not sent.\n\n"
+                        f"{detail}",
+                        parent=self.root,
+                    )
                 elif kind == "scan_done":
                     self._finish_scan(*p)
                 elif kind == "scan_fail":
@@ -1228,13 +1281,167 @@ class App:
                 self.prog.config(value=c["done"])
                 self.lbl_pct.config(text=f"{int(c['done'] * 100 / c['total'])}%")
             for r in bad[:150]:
-                self.tree.insert("", "end", values=(r["Detail"][:160].replace("\n", " "), r["URL"]))
+                self.tree.insert("", "end", values=(
+                    r["Detail"][:160].replace("\n", " "), r["URL"], r.get("Client Code", "")))
                 if len(self.tree.get_children()) <= 200:
                     self.log_w(f"✗ {r['Detail'][:70].replace(chr(10), ' ')}  {r['URL'][-40:]}", "err")
         # Throttle UI work while the window is iconified - no reason to repaint
         # hundreds of rows where nobody can see them.
         delay = PUMP_MS_HIDDEN if self.root.state() == "iconic" else PUMP_MS
         self.root.after(delay, self._pump)
+
+    def _build_customer_lookup(self, parent):
+        controls = tk.Frame(parent, bg=C_BG)
+        controls.pack(fill="x", padx=12, pady=(12, 6))
+        tk.Label(controls, text="Find by customer name or number", font=self.F(9, True),
+                 bg=C_BG, fg=C_SUB).pack(anchor="w")
+        self.customer_search_var = tk.StringVar()
+        self.customer_search_var.trace_add("write", self._queue_customer_search)
+        self.customer_search_entry = tk.Entry(
+            controls, textvariable=self.customer_search_var, bg=C_CARD, fg=C_TEXT,
+            insertbackground=C_TEXT, relief="flat", font=self.F(11),
+            highlightthickness=1, highlightbackground=C_BORDER, highlightcolor=C_ACCENT,
+        )
+        self.customer_search_entry.pack(fill="x", pady=(5, 2), ipady=7)
+        self.customer_search_entry.bind("<Return>", lambda _e: self._queue_customer_search())
+        self.customer_status = tk.StringVar(value="Select a branch, then type at least 2 characters.")
+        tk.Label(controls, textvariable=self.customer_status, font=self.F(8),
+                 bg=C_BG, fg=C_MUTED, anchor="w").pack(fill="x")
+
+        self.customer_tree = ttk.Treeview(
+            parent, columns=("number", "name", "phone", "email"), show="headings", selectmode="browse")
+        for column, heading, width in (
+            ("number", "Customer No_", 150), ("name", "Name", 300),
+            ("phone", "Phone Number", 160), ("email", "E-Mail", 260),
+        ):
+            self.customer_tree.heading(column, text=heading)
+            self.customer_tree.column(column, width=width, minwidth=80)
+        scroll = ttk.Scrollbar(parent, orient="vertical", command=self.customer_tree.yview)
+        self.customer_tree.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y", padx=(0, 8), pady=(4, 8))
+        self.customer_tree.pack(fill="both", expand=True, padx=(12, 0), pady=(4, 8))
+        self.customer_tree.bind("<<TreeviewSelect>>", self._on_customer_select)
+
+        card = tk.LabelFrame(parent, text="Customer card", bg=C_BG, fg=C_ACCENT,
+                             font=self.F(9, True), padx=10, pady=6)
+        card.pack(fill="x", padx=12, pady=(0, 12))
+        self.customer_card_values = {}
+        detail_fields = (
+            ("No_", "Customer No_"), ("Name", "Name"),
+            ("Phone Number", "Phone Number"), ("E-Mail", "E-Mail"),
+            ("Currency Code", "Currency Code"), ("VAT Registration No_", "VAT Registration No_"),
+            ("Taxpayer Identification No_", "Taxpayer Identification No_"),
+            ("Exempt LE KYC Documents", "Exempt LE KYC Documents"),
+        )
+        for index, (key, label) in enumerate(detail_fields):
+            row, pair = divmod(index, 2)
+            col = pair * 2
+            value = tk.StringVar(value="—")
+            self.customer_card_values[key] = value
+            tk.Label(card, text=label, bg=C_BG, fg=C_MUTED, font=self.F(8)).grid(
+                row=row, column=col, sticky="w", padx=(0, 6), pady=2)
+            tk.Label(card, textvariable=value, bg=C_BG, fg=C_TEXT, font=self.F(9),
+                     anchor="w").grid(row=row, column=col + 1, sticky="ew", padx=(0, 16), pady=2)
+            card.columnconfigure(col + 1, weight=1)
+
+    def _queue_customer_search(self, *_):
+        if self.customer_search_after:
+            try:
+                self.root.after_cancel(self.customer_search_after)
+            except tk.TclError:
+                pass
+            self.customer_search_after = None
+        query = self.customer_search_var.get().strip()
+        for item in self.customer_tree.get_children():
+            self.customer_tree.delete(item)
+        self.customer_search_results.clear()
+        self._show_customer_card({})
+        if not self.branch:
+            self.customer_status.set("Select a branch before searching.")
+            return
+        if self._switching:
+            self.customer_status.set("Wait until the selected branch is connected before searching.")
+            return
+        if len(query) < 2:
+            self.customer_status.set("Type at least 2 characters to search this branch's customers.")
+            return
+        self.customer_status.set("Searching customers…")
+        gen, branch, settings = self.gen, self.branch, dict(self.settings)
+        self.customer_search_after = self.root.after(
+            300, lambda: self._start_customer_search(gen, branch, query, settings))
+
+    def _start_customer_search(self, gen, branch, query, settings):
+        self.customer_search_after = None
+        if gen != self.gen or branch != self.branch:
+            return
+        threading.Thread(
+            target=self._customer_search_thread,
+            args=(gen, branch, query, settings),
+            daemon=True,
+        ).start()
+
+    def _customer_search_thread(self, gen, branch, query, settings):
+        sess = BranchSession(branch, self.branches[branch], settings)
+        try:
+            records = sess.search_customers(query, limit=100)
+            error = None
+        except Exception as e:  # noqa: BLE001
+            records = []
+            error = str(e) if isinstance(e, BranchError) else sess.safe(e)
+        finally:
+            sess.close()
+        self.q.put(("customer_search", (gen, branch, query, records, error)))
+
+    def _on_customer_search(self, gen, branch, query, records, error):
+        if gen != self.gen or branch != self.branch or query != self.customer_search_var.get().strip():
+            return
+        for item in self.customer_tree.get_children():
+            self.customer_tree.delete(item)
+        self.customer_search_results.clear()
+        if error:
+            self.customer_status.set(f"Customer lookup failed: {error[:240]}")
+            self.log_w(f"Customer lookup failed: {error[:300]}", "err")
+            return
+        for record in records:
+            iid = self.customer_tree.insert(
+                "", "end",
+                values=(record["No_"], record["Name"], record["Phone Number"], record["E-Mail"]),
+            )
+            self.customer_search_results[iid] = record
+        self.customer_status.set(
+            f"{len(records)} customer(s) found" + (" (showing the first 100)." if len(records) == 100 else "."))
+        if records:
+            self.customer_tree.selection_set(next(iter(self.customer_search_results)))
+            self._on_customer_select()
+
+    def _on_customer_select(self, _event=None):
+        selection = self.customer_tree.selection()
+        if selection:
+            self._show_customer_card(self.customer_search_results.get(selection[0], {}))
+
+    def _show_customer_card(self, record):
+        for key, var in self.customer_card_values.items():
+            value = record.get(key, "")
+            if key == "Exempt LE KYC Documents" and value:
+                value = f"{value} — {record.get('LE KYC Exemption', 'Unknown')}"
+            var.set(value or "—")
+
+    def _on_failed_select(self, _event=None):
+        has_client = any(str(row[2]).strip() for row in
+                         (self.tree.item(item, "values") for item in self.tree.selection()))
+        self.btn_view_customer.config(state="normal" if has_client else "disabled")
+
+    def _view_failed_customer(self):
+        selected = self.tree.selection()
+        if not selected:
+            return
+        values = self.tree.item(selected[0], "values")
+        client_code = str(values[2]).strip() if len(values) > 2 else ""
+        if not client_code:
+            return
+        self.notebook.select(self.customer_tab)
+        self.customer_search_var.set(client_code)
+        self.customer_search_entry.focus_set()
 
     def log_w(self, msg, tag="info"):
         if not self.log.winfo_exists():
@@ -1250,7 +1457,7 @@ class App:
     def _copy_selected(self, _e=None):
         rows = [self.tree.item(i)["values"] for i in self.tree.selection()] or [self.tree.item(i)["values"] for i in self.tree.get_children()]
         self.root.clipboard_clear()
-        self.root.clipboard_append("\n".join(f"{r[1]}\t{r[0]}" for r in rows))
+        self.root.clipboard_append("\n".join(f"{r[2]}\t{r[0]}\t{r[1]}" for r in rows))
 
     def _open_row(self):
         for i in self.tree.selection()[:1]:

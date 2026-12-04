@@ -52,21 +52,35 @@ def main(argv=None):
             return 1
         chk = sess.check_zimra_export(day)
         if chk.get("checked") is False:
-            print("WARNING: [FDMS Exported to Zimra] could not be read; verifying every receipt.", file=sys.stderr)
-        elif not chk.get("ok"):
+            print("ERROR: Could not verify whether invoices for fiscal day "
+                  f"{day} were sent to ZIMRA. No receipts were scanned. "
+                  f"{chk.get('error', '')}", file=sys.stderr)
+            return 4
+        if not chk.get("ok"):
             print(f"ERROR: {chk.get('not_exported')} invoice(s) for fiscal day {day} have NOT been submitted "
                   "to ZIMRA. Export them first, then scan again.", file=sys.stderr)
             return 4
-        urls = sess.qr_urls(day)
+        invoices = sess.qr_invoices(day)
+        customer_warning = sess.enrich_invoice_customers(invoices)
+        if customer_warning:
+            print(f"WARNING: Customer details are incomplete: {customer_warning}", file=sys.stderr)
     except Exception as e:  # noqa: BLE001
         print("ERROR:", sess.safe(e), file=sys.stderr)
         return 3
     finally:
         sess.close()
-    print(f"Verifying {len(urls)} receipts for day {day}...")
+    print(f"Verifying {len(invoices)} receipts for day {day}...")
     s = core.make_session()
+
+    def verify(invoice):
+        result = core.verify_receipt(s, invoice["URL"])
+        if result is not None:
+            for field in ("Client Code",) + core.CUSTOMER_REPORT_FIELDS + ("Customer Match",):
+                result[field] = invoice.get(field, "")
+        return result
+
     with ThreadPoolExecutor(max_workers=int(st["workers"])) as ex:
-        res = list(ex.map(lambda u: core.verify_receipt(s, u), urls))
+        res = list(ex.map(verify, invoices))
     out = Path(a.out) if a.out else Path(st["report_dir"] or core.default_report_dir()) / f"ZIMRA_Audit_{name.replace(' ', '_')}_Day_{day}.xlsx"
     chosen = next((d for d in days if d.day_no == str(day)), None)
     meta = {"Reconciliation mode": chosen.recon_label if chosen else ""}
@@ -75,6 +89,10 @@ def main(argv=None):
         meta["Exported to ZIMRA"] = f"{chk.get('exported', 0)} of {chk.get('total', 0)}"
         meta["Not exported"] = str(chk.get("not_exported", 0))
         meta["Posted POS table"] = chk.get("table", "")
+        meta["Customer table"] = sess.customer_table
+        meta["Customer lookup"] = "Complete" if not customer_warning else "Incomplete"
+        if customer_warning:
+            meta["Customer lookup details"] = customer_warning
     else:
         meta["ZIMRA submission"] = "UNVERIFIED - submission flag unreadable"
     core.write_report(out, name, day, res, meta)

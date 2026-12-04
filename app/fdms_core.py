@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 APP_NAME = "FDMS InvoiceGuard"
-APP_VERSION = "v4.5"
+APP_VERSION = "v4.6"
 DEVELOPER = "ZEROBUG INC"
 SLUG = "fdms-invoiceguard"
 
@@ -150,6 +150,24 @@ def company_table_name(cfg: dict) -> str:
     if cfg.get("company_table"):
         return cfg["company_table"]
     return cfg["fiscal_table"].rsplit("$", 1)[0] + "$Company Information"
+
+
+def customer_table_name(cfg: dict) -> str:
+    """The branch's '$Customer' table (config override, else the company-table prefix)."""
+    if cfg.get("customer_table"):
+        return cfg["customer_table"]
+    base = cfg.get("company_table") or cfg.get("posted_table") or cfg["fiscal_table"]
+    return str(base).rsplit("$", 1)[0] + "$Customer"
+
+
+def customer_table_alternates(cfg: dict) -> list[str]:
+    configured = cfg.get("customer_table_alts")
+    if configured is not None:
+        return list(dict.fromkeys(configured))
+    related = (list(cfg.get("company_table_alts", []))
+               + list(cfg.get("posted_table_alts", []))
+               + list(cfg.get("fiscal_table_alts", [])))
+    return list(dict.fromkeys(name.rsplit("$", 1)[0] + "$Customer" for name in related))
 
 
 # --------------------------------------------------------------------------
@@ -306,6 +324,43 @@ def q(ident: str) -> str:
     return "[" + str(ident).replace("]", "]]") + "]"
 
 
+def _column_name_key(name: str) -> str:
+    return re.sub(r"[\s_]+", " ", str(name)).strip().casefold()
+
+
+def _find_column(cols: list[str], aliases: tuple[str, ...]) -> Optional[str]:
+    by_key = {_column_name_key(c): c for c in cols}
+    return next((by_key[_column_name_key(alias)] for alias in aliases
+                 if _column_name_key(alias) in by_key), None)
+
+
+ZIMRA_EXPORT_COLUMNS = ("FDMS Exported to Zimra", "FDMS Eported to Zimra")
+CUSTOMER_FIELD_ALIASES = {
+    "No_": ("No_", "Customer No_"),
+    "Name": ("Name",),
+    "Phone Number": ("Phone No_", "Phone Number", "Phone"),
+    "E-Mail": ("E-Mail", "Email", "E-Mail Address"),
+    "Currency Code": ("Currency Code",),
+    "VAT Registration No_": ("VAT Registration No_",),
+    "Taxpayer Identification No_": ("Taxpayer Identification No_",),
+    "Exempt LE KYC Documents": ("Exempt LE KYC Documents",),
+}
+CUSTOMER_REPORT_FIELDS = (
+    "No_", "Name", "Phone Number", "E-Mail", "Currency Code",
+    "VAT Registration No_", "Taxpayer Identification No_",
+    "Exempt LE KYC Documents", "LE KYC Exemption",
+)
+
+
+def kyc_exemption_label(value) -> str:
+    value = "" if value is None else str(value).strip().casefold()
+    if value in ("1", "true", "yes", "y"):
+        return "Exempt"
+    if value in ("0", "false", "no", "n"):
+        return "Not exempt"
+    return "Unknown"
+
+
 def offline_flag(value) -> bool:
     """Interpret a value from the Company Information 'offline' column."""
     if value is None:
@@ -440,8 +495,11 @@ class BranchSession:
         self.posted_table = cfg["posted_table"]
         self.posted_table_alts = [t for t in cfg.get("posted_table_alts", []) if t != self.posted_table]
         self.company_table = company_table_name(cfg)
+        self.customer_table = customer_table_name(cfg)
+        self.customer_table_alts = customer_table_alternates(cfg)
         self.db = cfg["db"]
         self.cols: dict = {}
+        self.customer_columns: dict[str, Optional[str]] = {}
         self.col_names: list[str] = []
         self.unmapped_raw: set[str] = set()
         self._offline_col: Optional[str] = None
@@ -537,6 +595,122 @@ class BranchSession:
         cur.execute("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = ? ORDER BY ORDINAL_POSITION", table)
         return [r[0] for r in cur.fetchall()]
 
+    def resolve_customer_table(self) -> str:
+        if self.customer_columns:
+            return self.customer_table
+        primary = self.customer_table
+        tried = []
+        for table in list(dict.fromkeys([primary] + self.customer_table_alts)):
+            try:
+                cols = self._columns_of(table)
+            except Exception as e:  # noqa: BLE001
+                tried.append(f"{table} ({self.safe(e).splitlines()[0][:120]})")
+                continue
+            if not cols:
+                tried.append(f"{table} (not found)")
+                continue
+            mapped = {key: _find_column(cols, aliases)
+                      for key, aliases in CUSTOMER_FIELD_ALIASES.items()}
+            missing = [key for key in ("No_", "Name") if not mapped[key]]
+            if missing:
+                tried.append(f"{table} (missing {', '.join(missing)})")
+                continue
+            self.customer_table = table
+            self.customer_columns = mapped
+            if table != primary:
+                self.log(f"Customer table resolved to alternate name '{table}'.", "warn")
+            return table
+        raise BranchError("Could not find a usable Customer table. Tried: " + "; ".join(tried))
+
+    def _customer_select_fields(self) -> str:
+        fields = []
+        for key in CUSTOMER_FIELD_ALIASES:
+            col = self.customer_columns.get(key)
+            expr = f"CAST({q(col)} AS NVARCHAR(255))" if col else "CAST(NULL AS NVARCHAR(255))"
+            fields.append(f"{expr} AS {q(key)}")
+        return ", ".join(fields)
+
+    def _customer_record(self, row) -> dict[str, str]:
+        record = {
+            key: "" if value is None else str(value).strip()
+            for key, value in zip(CUSTOMER_FIELD_ALIASES, row)
+        }
+        for key, col in self.customer_columns.items():
+            if not col:
+                record[key] = "Column unavailable"
+        record["LE KYC Exemption"] = kyc_exemption_label(record["Exempt LE KYC Documents"])
+        return record
+
+    def search_customers(self, query: str, limit: int = 100) -> list[dict[str, str]]:
+        query = str(query).strip()
+        if not query:
+            return []
+        self.resolve_customer_table()
+        limit = max(1, min(int(limit), 500))
+        no_col, name_col = self.customer_columns["No_"], self.customer_columns["Name"]
+        cur = self.connect().cursor()
+        cur.execute(
+            f"SELECT TOP {limit} {self._customer_select_fields()} "
+            f"FROM {q(self.customer_table)} WITH (NOLOCK) "
+            f"WHERE CAST({q(no_col)} AS NVARCHAR(255)) LIKE ? "
+            f"OR CAST({q(name_col)} AS NVARCHAR(255)) LIKE ? "
+            f"ORDER BY {q(name_col)}, {q(no_col)}",
+            f"%{query}%", f"%{query}%",
+        )
+        return [self._customer_record(row) for row in cur.fetchall()]
+
+    def customers_by_numbers(self, numbers: list[str]) -> dict[str, dict[str, str]]:
+        numbers = list(dict.fromkeys(str(n).strip() for n in numbers if n is not None and str(n).strip()))
+        if not numbers:
+            return {}
+        self.resolve_customer_table()
+        no_col = self.customer_columns["No_"]
+        out = {}
+        for i in range(0, len(numbers), 200):
+            chunk = numbers[i:i + 200]
+            placeholders = ",".join("?" for _ in chunk)
+            cur = self.connect().cursor()
+            cur.execute(
+                f"SELECT {self._customer_select_fields()} FROM {q(self.customer_table)} WITH (NOLOCK) "
+                f"WHERE CAST({q(no_col)} AS NVARCHAR(255)) IN ({placeholders})",
+                *chunk,
+            )
+            for row in cur.fetchall():
+                record = self._customer_record(row)
+                out[record["No_"].casefold()] = record
+        return out
+
+    def enrich_invoice_customers(self, invoices: list[dict[str, str]]) -> str:
+        blank = {key: "" for key in CUSTOMER_FIELD_ALIASES}
+        try:
+            customers = self.customers_by_numbers([row.get("Client Code", "") for row in invoices])
+        except Exception as e:  # noqa: BLE001 - scanning can proceed; the report records the lookup failure
+            detail = str(e) if isinstance(e, BranchError) else self.safe(e)
+            for invoice in invoices:
+                invoice.update(blank)
+                invoice["LE KYC Exemption"] = "Unknown"
+                invoice["Customer Match"] = "Unavailable"
+            return detail
+
+        missing_fields = [key for key, col in self.customer_columns.items() if not col]
+        missing_customers = 0
+        for invoice in invoices:
+            customer = customers.get(invoice.get("Client Code", "").casefold())
+            if customer is None:
+                missing_customers += 1
+                invoice.update(blank)
+                invoice["LE KYC Exemption"] = "Unknown"
+                invoice["Customer Match"] = "Not found"
+            else:
+                invoice.update(customer)
+                invoice["Customer Match"] = "Found"
+        warnings = []
+        if missing_fields:
+            warnings.append("Customer table is missing columns: " + ", ".join(missing_fields))
+        if missing_customers:
+            warnings.append(f"{missing_customers} client code(s) had no matching Customer record")
+        return "; ".join(warnings)
+
     def resolve_posted_table(self) -> str:
         """Use the first configured '$Posted POS Document' table that exists.
 
@@ -552,7 +726,7 @@ class BranchSession:
             existing.append(table)
             # A table carrying the export flag is the active POS table; prefer
             # it over a stale renamed table that may still exist in the DB.
-            if any(str(c).lower() == "fdms exported to zimra" for c in cols):
+            if _find_column(cols, ZIMRA_EXPORT_COLUMNS):
                 break
         chosen = existing[0] if existing else self.posted_table
         if chosen != self.posted_table:
@@ -654,52 +828,70 @@ class BranchSession:
                 out[str(r[0]).strip()] = (int(r[1] or 0), int(r[2] or 0))
         return out
 
-    def qr_urls(self, day_no: str) -> list[str]:
+    def qr_invoices(self, day_no: str) -> list[dict[str, str]]:
+        """Return each stored receipt URL with its Posted POS client code."""
+        cols = self._columns_of(self.posted_table)
+        qr_col = _find_column(cols, ("FDMS QR Code",))
+        client_col = _find_column(cols, ("Client Code",))
+        if not qr_col:
+            raise BranchError(f"Could not find the FDMS QR Code column in '{self.posted_table}'.")
+        if not client_col:
+            raise BranchError(f"Could not find the Client Code column in '{self.posted_table}'. "
+                              "Client codes are required to identify invalid invoices.")
+        sql = (
+            f"SELECT CAST({q(qr_col)} AS NVARCHAR(MAX)), CAST({q(client_col)} AS NVARCHAR(MAX)) "
+            f"FROM {q(self.posted_table)} WITH (NOLOCK) "
+            f"WHERE {q('FDMS Fiscal Day No_')} = ? AND {q(qr_col)} IS NOT NULL "
+            f"AND DATALENGTH({q(qr_col)}) > 0"
+        )
         cur = self.connect().cursor()
         try:
-            cur.execute(
-                f"SELECT CAST({q('FDMS QR Code')} AS NVARCHAR(MAX)) FROM {q(self.posted_table)} WITH (NOLOCK) "
-                f"WHERE {q('FDMS Fiscal Day No_')} = ? AND {q('FDMS QR Code')} IS NOT NULL "
-                f"AND DATALENGTH({q('FDMS QR Code')}) > 0", str(day_no))
-            return [str(r[0]).strip() for r in cur.fetchall() if r[0] and str(r[0]).strip()]
+            cur.execute(sql, str(day_no))
         except Exception:
             try:
                 cur.execute(
-                    f"SELECT CAST({q('FDMS QR Code')} AS NVARCHAR(MAX)) FROM {q(self.posted_table)} WITH (NOLOCK) "
-                    f"WHERE {q('FDMS Fiscal Day No_')} = ? AND {q('FDMS QR Code')} IS NOT NULL "
-                    f"AND LEN({q('FDMS QR Code')}) > 0", str(day_no))
-                return [str(r[0]).strip() for r in cur.fetchall() if r[0] and str(r[0]).strip()]
-            except Exception:
-                return []
+                    sql.replace(f"DATALENGTH({q(qr_col)}) > 0", f"LEN({q(qr_col)}) > 0"), str(day_no))
+            except Exception as e:
+                raise BranchError(f"Could not read receipt URLs and Client Code from "
+                                  f"'{self.posted_table}': {self.safe(e)}") from e
+        out = []
+        for row in cur.fetchall():
+            url = str(row[0]).strip() if row[0] else ""
+            if url:
+                code = "" if row[1] is None else str(row[1]).strip()
+                out.append({"URL": url, "Client Code": code})
+        return out
+
+    def qr_urls(self, day_no: str) -> list[str]:
+        return [row["URL"] for row in self.qr_invoices(day_no)]
 
     def check_zimra_export(self, day_no: str) -> dict:
         """Was this fiscal day submitted to ZIMRA?
 
         ``ok=False`` means unsubmitted invoices were found. ``checked=False``
-        means the [FDMS Exported to Zimra] flag could not be read from any
-        configured table - callers must report that instead of assuming the
-        day was submitted, and fall back to checking every receipt.
+        means the export flag could not be read; callers must block the scan.
         """
         day = q("FDMS Fiscal Day No_")
-        exp = q("FDMS Exported to Zimra")
         tried: list[str] = []
         empty: Optional[dict] = None
         for table in list(dict.fromkeys([self.posted_table] + self.posted_table_alts)):
             note = table
             tried.append(note)
             try:
-                cols = [str(c).lower() for c in self._columns_of(table)]
+                cols = self._columns_of(table)
             except Exception as e:  # noqa: BLE001
                 tried[-1] += f" (columns unavailable: {self.safe(e).splitlines()[0][:120]})"
                 continue
-            if "fdms exported to zimra" not in cols:
-                tried[-1] += " (no [FDMS Exported to Zimra] column)"
+            exp_col = _find_column(cols, ZIMRA_EXPORT_COLUMNS)
+            if not exp_col:
+                tried[-1] += " (no [FDMS Exported to Zimra] or [FDMS Eported to Zimra] column)"
                 continue
             try:
                 cur = self.connect().cursor()
                 cur.execute(
                     f"SELECT COUNT(*), "
-                    f"SUM(CASE WHEN {exp} = 1 OR {exp} = '1' OR UPPER(CAST({exp} AS NVARCHAR(10))) IN ('YES','TRUE','Y') THEN 1 ELSE 0 END) "
+                    f"SUM(CASE WHEN UPPER(LTRIM(RTRIM(CAST({q(exp_col)} AS NVARCHAR(10))))) "
+                    f"IN ('1','YES','TRUE','Y') THEN 1 ELSE 0 END) "
                     f"FROM {q(table)} WITH (NOLOCK) WHERE {day} = ?", str(day_no))
                 row = cur.fetchone()
                 if not row:
@@ -711,7 +903,7 @@ class BranchSession:
                 not_exported = total - exported
                 result = {"ok": not_exported == 0,
                           "checked": True, "total": total, "exported": exported,
-                          "not_exported": not_exported, "table": table}
+                          "not_exported": not_exported, "table": table, "column": exp_col}
                 if total == 0:
                     empty = result          # keep looking in historical tables
                     continue
@@ -723,9 +915,10 @@ class BranchSession:
                 tried[-1] += f" (read failed: {self.safe(e).splitlines()[0][:120]})"
         if empty is not None:
             return empty
-        detail = "Could not read [FDMS Exported to Zimra]: " + "; ".join(tried)
+        detail = "Could not read the ZIMRA export flag ([FDMS Exported to Zimra] or " \
+                 "[FDMS Eported to Zimra]): " + "; ".join(tried)
         self.log(detail, "warn")
-        return {"ok": True, "checked": False, "error": detail, "tried": tried}
+        return {"ok": False, "checked": False, "error": detail, "tried": tried}
 
     # -- company information: manual offline marker -----------------------
     def _offline_column(self) -> str:
@@ -949,19 +1142,37 @@ def write_report(path: Path, branch: str, day_no: str, results: list[dict], meta
     for i, (k, v) in enumerate(rows):
         s.write(i, 0, k, bold); s.write(i, 1, v, plain)
 
-    def sheet(name, color, data, head2, fmt):
+    def sheet(name, color, data, head2, fmt, include_customer_details=False):
         w = wb.add_worksheet(name); w.set_tab_color(color)
-        w.set_column("A:A", 70); w.set_column("B:B", 12); w.set_column("C:C", 80)
-        for c, h in enumerate(("URL", "Status", head2)):
+        if include_customer_details:
+            fields = ("Client Code",) + CUSTOMER_REPORT_FIELDS + ("Customer Match",)
+            headers = tuple("CLIENT CODE" if f == "Client Code" else f for f in fields) + ("URL", "Status", head2)
+            widths = (18, 18, 28, 17, 24, 16, 22, 30, 22, 20, 16, 70, 12, 80)
+            for col, width in enumerate(widths):
+                w.set_column(col, col, width)
+        else:
+            w.set_column("A:A", 70); w.set_column("B:B", 12); w.set_column("C:C", 80)
+            headers = ("URL", "Status", head2)
+        for c, h in enumerate(headers):
             w.write(0, c, h, hdr)
         for i, r in enumerate(data, 1):
-            w.write_url(i, 0, r["URL"], url_f, r["URL"]); w.write(i, 1, r["Status"], fmt); w.write(i, 2, r["Detail"], fmt)
+            if include_customer_details:
+                for col, field in enumerate(fields):
+                    w.write(i, col, r.get(field, ""), fmt)
+                url_col = len(fields)
+                w.write_url(i, url_col, r["URL"], url_f, r["URL"])
+                w.write(i, url_col + 1, r["Status"], fmt)
+                w.write(i, url_col + 2, r["Detail"], fmt)
+            else:
+                w.write_url(i, 0, r["URL"], url_f, r["URL"])
+                w.write(i, 1, r["Status"], fmt)
+                w.write(i, 2, r["Detail"], fmt)
         w.freeze_panes(1, 0)
         if data:
-            w.autofilter(0, 0, len(data), 2)
+            w.autofilter(0, 0, len(data), len(headers) - 1)
 
-    sheet("INVALID_INVOICES", "#E54D4D", bad, "Specific error", red)
-    sheet("VALID_INVOICES", "#22A860", ok, "Detail", grn)
+    sheet("INVALID_INVOICES", "#E54D4D", bad, "Specific error", red, include_customer_details=True)
+    sheet("VALID_INVOICES", "#22A860", ok, "Detail", grn, include_customer_details=True)
     sheet("CREDIT_DEBIT_NOTES", "#F3A736", notes, "Note status / error", amb)
     wb.close()
     return path

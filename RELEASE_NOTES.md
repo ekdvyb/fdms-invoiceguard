@@ -1,37 +1,41 @@
-# FDMS InvoiceGuard v4.5
+# FDMS InvoiceGuard v4.6
 
-v4.5 rebuilds the desktop release from the active modular application and aligns the legacy root PyInstaller entry point with the same application used by the Windows and Linux package builds. The dashboard remains deferred; this is a desktop-only release.
+v4.6 fixes ZIMRA submission checks for the actual `FDMS EPORTED TO ZIMRA` column name, adds a read-only customer lookup for each branch, and enriches invoice reports with client and customer details. The existing fiscal-day automation, submission safeguards, and responsive v4.x interface remain in place. The XAMPP dashboard remains deferred.
 
-The v4.3 workflow and interface are retained: choose a branch, let the app inspect Fiscal Day Entry and select the most recent failed close, then start verification when ready. The current 29-branch configuration was compared with the supplied v3.4 configuration; all branch names, database names, IPs, and configured fiscal/posted table names match. v4.3's corrected table fallbacks remain active.
+## Submission check
 
-## Retained capabilities
+- Recognizes both `FDMS EPORTED TO ZIMRA` and `FDMS Exported to Zimra` in Posted POS Document tables.
+- A value of `1` means submitted; `0` means not submitted. If any invoice for the selected day is not exported, the scan is blocked.
+- If the app cannot read the submission flag, it blocks the scan and reports the table/column problem. It no longer proceeds with receipt checks when submission status is unknown.
 
-- Automatic fiscal-day selection: when the latest day is open/closing, find the latest prior failed close; when it is closed, search history for the latest failed close.
-- SQL credentials are requested on branch switches and are not saved.
-- Submission checks block scans when invoices are not positively marked as exported; unreadable flags are reported as unverified.
-- Strict ZIMRA result classification, pause/stop support with partial reports, and Excel audit summaries.
-- Responsive desktop UI, live ZIMRA availability, branch offline status, and fallback handling for renamed tables/databases and older SQL TLS.
-- Windows, Debian/Ubuntu, and Fedora/RHEL package builds.
+## Customer lookup and reports
+
+- Each branch configuration now includes its `$Customer` table and any table-name fallbacks.
+- The **Customers** lookup searches customer names or numbers in the selected branch while typing. It only issues read-only SQL queries.
+- Customer cards show `No_`, name, phone, email, currency code, VAT Registration No_, Taxpayer Identification No_, and LE KYC exemption.
+- Selecting a failed invoice's **View customer card** action searches by its client code.
+- Valid and invalid invoice report sheets include the client code and matching customer fields. The report summary records the customer table and whether lookup was complete.
+- `Exempt LE KYC Documents` value `0` means **Not exempt**; `1` means **Exempt**.
 
 ## Packages
 
 | Platform | File |
 |---|---|
-| Windows 10/11 x64 | `FDMS_InvoiceGuard_Setup_4.5.exe` |
-| Debian / Ubuntu | `fdms-invoiceguard_4.5_all.deb` |
-| Fedora / RHEL / Rocky / Alma | `fdms-invoiceguard-4.5.noarch.rpm` |
-| Full source snapshot | `FDMS_InvoiceGuard_v4.5_source.zip` |
+| Windows 10/11 x64 | `FDMS_InvoiceGuard_Setup_4.6.exe` |
+| Debian / Ubuntu | `fdms-invoiceguard_4.6_all.deb` |
+| Fedora / RHEL / Rocky / Alma | `fdms-invoiceguard-4.6.noarch.rpm` |
+| Full source snapshot | `FDMS_InvoiceGuard_v4.6_source.zip` |
 | Checksums | `SHA256SUMS` |
 
 ## Install
 
 - **Windows:** run the installer. It upgrades earlier 4.x installations in place.
-- **Debian/Ubuntu:** `sudo apt install ./fdms-invoiceguard_4.5_all.deb`, then run `sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh`.
-- **Fedora/RHEL:** `sudo dnf install ./fdms-invoiceguard-4.5.noarch.rpm`, then run `sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh`.
+- **Debian/Ubuntu:** `sudo apt install ./fdms-invoiceguard_4.6_all.deb`, then run `sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh`.
+- **Fedora/RHEL:** `sudo dnf install ./fdms-invoiceguard-4.6.noarch.rpm`, then run `sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh`.
 
-Requires Python 3.10+ on Windows; Linux packages install their Python dependencies. A SQL login and Microsoft ODBC Driver 18 for SQL Server are required. The Windows build is produced by GitHub Actions.
+Requires Python 3.10+ on Windows; Linux packages install their Python dependencies. A SQL login and Microsoft ODBC Driver 18 for SQL Server are required. Customer queries use read-only SQL and `NOLOCK`; the app does not modify the Customer table.
 
 ## Verification
 
-- Automated tests cover the fiscal-day decision, SQL mapping, report generation, and related core behavior.
+- Automated tests cover export flag variants and blocking, customer table resolution/search, exemption mapping, and customer details in invoice reports.
 - Real SQL Server and live ZIMRA endpoints are not exercised in CI.

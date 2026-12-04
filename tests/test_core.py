@@ -1,8 +1,11 @@
 import datetime as dt, json, sys, tempfile, unittest
+import contextlib, io
 from pathlib import Path
+from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 import fdms_core as core
 from fdms_core import *
+import fdms_cli
 
 D = dt.datetime
 NAV0 = D(1753, 1, 1)
@@ -17,13 +20,34 @@ class FakeCursor:
             self.rows = [(c,) for c in self.db.tables.get(params[0], {}).get("cols", [])]
         elif "FROM sys.tables" in s:
             self.rows = [(t,) for t in self.db.tables if t.endswith("$Fiscal Day Entry")]
-        elif "[FDMS Exported to Zimra]" in s:
+        elif "NVARCHAR(255)" in s and "AS [No_]" in s:
+            table = next(t for t in self.db.tables if f"[{t}]" in s)
+            customers = self.db.customer_rows.get(table, [])
+            if " LIKE ?" in s:
+                term = str(params[0]).strip("%").casefold()
+                customers = [r for r in customers if term in str(r.get("Name", "")).casefold()
+                             or term in str(r.get("No_", "")).casefold()]
+            elif " IN (" in s:
+                wanted = {str(n).casefold() for n in params}
+                customers = [r for r in customers if str(r.get("No_", "")).strip().casefold() in wanted]
+            self.rows = [
+                tuple(next((r[a] for a in aliases if a in r), None)
+                      for aliases in core.CUSTOMER_FIELD_ALIASES.values())
+                for r in customers
+            ]
+        elif "[FDMS Exported to Zimra]" in s or "[FDMS EPORTED TO ZIMRA]" in s:
             t = next(t for t in self.db.tables if f"[{t}]" in s)
             self.rows = [self.db.exports.get((t, str(params[0])), (0, 0, 0))]
         elif "COUNT(*)" in s:
             self.rows = [(d, n, n - 1) for d, n in self.db.counts.items() if d in params]
         elif "CAST(" in s and "NVARCHAR(MAX)" in s:
-            self.rows = [(u,) for u in self.db.urls.get(params[0], [])]
+            urls = self.db.urls.get(str(params[0]), [])
+            if "CLIENT CODE" in s.upper():
+                t = next(t for t in self.db.tables if f"[{t}]" in s)
+                self.rows = [(u, self.db.client_codes.get((t, u), self.db.client_codes.get(u, "")))
+                             for u in urls]
+            else:
+                self.rows = [(u,) for u in urls]
         elif s.startswith("UPDATE "):
             t = next(t for t in self.db.tables if f"[{t}]" in s)
             col = s.split("SET [", 1)[1].split("]", 1)[0]
@@ -46,9 +70,11 @@ class FakeConn:
     def close(self): pass
 
 class FakeDB:
-    def __init__(self, tables, counts=None, urls=None, exports=None):
+    def __init__(self, tables, counts=None, urls=None, exports=None, client_codes=None, customer_rows=None):
         self.tables, self.counts, self.urls = tables, counts or {}, urls or {}
-        self.exports, self.log, self.updates = exports or {}, [], []
+        self.exports, self.client_codes = exports or {}, client_codes or {}
+        self.customer_rows = customer_rows or {}
+        self.log, self.updates = [], []
 
 def install(db):
     import pyodbc
@@ -163,16 +189,31 @@ class T(unittest.TestCase):
         self.assertTrue(all("NOLOCK" in x for x in db.log if x.startswith("SELECT TOP")))
 
     def test_urls_and_report(self):
-        db = FakeDB(text_table([(1, "x")]), urls={"1": ["fdms.zimra.co.zw/abc", " ", "def"]})
+        db = FakeDB({**text_table([(1, "x")]),
+                     CFG["posted_table"]: {"cols": ["FDMS Fiscal Day No_", "FDMS QR Code", "Client Code"],
+                                           "rows": []}},
+                    urls={"1": ["fdms.zimra.co.zw/abc", " ", "def"]},
+                    client_codes={"fdms.zimra.co.zw/abc": "C100"})
         self.assertEqual(sess(db).qr_urls("1"), ["fdms.zimra.co.zw/abc", "def"])
         res = [{"URL": "https://x/1", "Status": "PASS", "Detail": "Verified", "Type": "INVOICE", "Valid": True},
-               {"URL": "https://x/2", "Status": "FAIL", "Detail": "Bad VAT", "Type": "INVOICE", "Valid": False},
+               {"URL": "https://x/2", "Status": "FAIL", "Detail": "Bad VAT", "Type": "INVOICE",
+                "Valid": False, "Client Code": "C200", "No_": "C200", "Name": "Acme Hardware",
+                "Phone Number": "+263 77 123 4567", "E-Mail": "accounts@example.test",
+                "Currency Code": "USD", "VAT Registration No_": "VAT-101",
+                "Taxpayer Identification No_": "TIN-202", "Exempt LE KYC Documents": "1",
+                "LE KYC Exemption": "Exempt", "Customer Match": "Found"},
                {"URL": "https://x/3", "Status": "PASS", "Detail": "Verified", "Type": "NOTE", "Valid": True}]
         p = core.write_report(Path("/tmp/claude-0/rep.xlsx"), "Karoi", "9", res,
                               {"ZIMRA submission": "NOT SUBMITTED (2 invoice(s))", "Not exported": "2"})
         import openpyxl; wb = openpyxl.load_workbook(p)
         self.assertEqual(wb.sheetnames, ["SUMMARY", "INVALID_INVOICES", "VALID_INVOICES", "CREDIT_DEBIT_NOTES"])
-        self.assertEqual(wb["INVALID_INVOICES"]["C2"].value, "Bad VAT")
+        self.assertEqual(wb["INVALID_INVOICES"]["A1"].value, "CLIENT CODE")
+        self.assertEqual(wb["INVALID_INVOICES"]["A2"].value, "C200")
+        self.assertEqual(wb["INVALID_INVOICES"]["C2"].value, "Acme Hardware")
+        self.assertEqual(wb["INVALID_INVOICES"]["H2"].value, "TIN-202")
+        self.assertEqual(wb["INVALID_INVOICES"]["J2"].value, "Exempt")
+        self.assertEqual(wb["INVALID_INVOICES"]["N2"].value, "Bad VAT")
+        self.assertEqual(wb["VALID_INVOICES"]["A1"].value, "CLIENT CODE")
         summary = {r[0].value: r[1].value for r in wb["SUMMARY"].iter_rows(min_row=1)}
         self.assertEqual(summary["ZIMRA submission"], "NOT SUBMITTED (2 invoice(s))")
         self.assertEqual(summary["Not exported"], "2")
@@ -402,6 +443,48 @@ class T(unittest.TestCase):
         self.assertFalse(res["ok"])           # 9 of 10 exported is NOT enough
         self.assertEqual(res["not_exported"], 1)
 
+    def test_export_check_recognizes_actual_eported_column_name(self):
+        table = "X$Posted POS Document"
+        db = FakeDB({table: {"cols": ["FDMS Fiscal Day No_", "FDMS EPORTED TO ZIMRA"], "rows": []}},
+                    exports={(table, "7"): (3, 2, 1)})
+        res = self._session_with_posted_tables(db, table, []).check_zimra_export("7")
+        self.assertTrue(res["checked"])
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["not_exported"], 1)
+        self.assertEqual(res["column"], "FDMS EPORTED TO ZIMRA")
+        self.assertIn("[FDMS EPORTED TO ZIMRA]", db.log[-1])
+
+    def test_qr_invoice_rows_include_client_codes(self):
+        table = "X$Posted POS Document"
+        db = FakeDB({table: {"cols": ["FDMS Fiscal Day No_", "FDMS QR Code", "Client Code"], "rows": []}},
+                    urls={"7": ["https://fdms.zimra.co.zw/one", "https://fdms.zimra.co.zw/two"]},
+                    client_codes={(table, "https://fdms.zimra.co.zw/one"): "CLIENT-1",
+                                  (table, "https://fdms.zimra.co.zw/two"): "CLIENT-2"})
+        rows = self._session_with_posted_tables(db, table, []).qr_invoices("7")
+        self.assertEqual(rows, [
+            {"URL": "https://fdms.zimra.co.zw/one", "Client Code": "CLIENT-1"},
+            {"URL": "https://fdms.zimra.co.zw/two", "Client Code": "CLIENT-2"},
+        ])
+
+    def test_customer_lookup_and_invoice_enrichment(self):
+        table = "X$Customer"
+        customer = {
+            "No_": "CLIENT-1", "Name": "Acme Hardware", "Phone No_": "+263 77 123 4567",
+            "E-Mail": "accounts@example.test", "Currency Code": "USD",
+            "VAT Registration No_": "VAT-101", "Taxpayer Identification No_": "TIN-202",
+            "Exempt LE KYC Documents": "1",
+        }
+        db = FakeDB({table: {"cols": list(customer), "rows": []}}, customer_rows={table: [customer]})
+        s = self._session_with_posted_tables(db, "X$Posted POS Document", [])
+        found = s.search_customers("acme")
+        self.assertEqual(found[0]["No_"], "CLIENT-1")
+        self.assertEqual(found[0]["LE KYC Exemption"], "Exempt")
+        self.assertEqual(core.kyc_exemption_label(0), "Not exempt")
+        invoices = [{"URL": "https://receipt/1", "Client Code": "CLIENT-1"}]
+        self.assertEqual(s.enrich_invoice_customers(invoices), "")
+        self.assertEqual(invoices[0]["Taxpayer Identification No_"], "TIN-202")
+        self.assertEqual(invoices[0]["Customer Match"], "Found")
+
     def test_export_check_finds_data_in_historical_table_when_primary_is_empty(self):
         cols = ["FDMS Fiscal Day No_", "FDMS QR Code", "FDMS Exported to Zimra"]
         db = FakeDB({"NEW$Posted POS Document": {"cols": cols, "rows": []},
@@ -424,6 +507,38 @@ class T(unittest.TestCase):
         s = self._session_with_posted_tables(db, "X$Posted POS Document", [])
         res = s.check_zimra_export("7")
         self.assertFalse(res["checked"])
-        self.assertIn("FDMS Exported to Zimra", res["error"])
+        self.assertFalse(res["ok"])
+        self.assertIn("FDMS Eported to Zimra", res["error"])
+
+    def test_cli_does_not_read_or_scan_receipts_when_export_status_is_unavailable(self):
+        class FakeSettings:
+            configured = True
+            def __getitem__(self, key):
+                return {"history_days": 5, "workers": 2}.get(key)
+
+        class FakeSession:
+            closed = False
+            receipts_read = False
+            def probe(self):
+                return [], type("Decision", (), {"reason": "selected", "target": None})()
+            def check_zimra_export(self, _day):
+                return {"ok": False, "checked": False, "error": "flag unavailable"}
+            def qr_invoices(self, _day):
+                self.receipts_read = True
+                raise AssertionError("receipts must not be read without verified submission")
+            def close(self):
+                self.closed = True
+
+        sess_ = FakeSession()
+        stderr = io.StringIO()
+        with patch.object(core, "load_branches", return_value={"X": {}}), \
+             patch.object(core, "Settings", return_value=FakeSettings()), \
+             patch.object(core, "BranchSession", return_value=sess_), \
+             contextlib.redirect_stderr(stderr):
+            result = fdms_cli.main(["scan", "X", "--day", "7"])
+        self.assertEqual(result, 4)
+        self.assertTrue(sess_.closed)
+        self.assertFalse(sess_.receipts_read)
+        self.assertIn("No receipts were scanned", stderr.getvalue())
 
 if __name__ == "__main__": unittest.main(verbosity=1)
