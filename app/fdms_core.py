@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 import re
 import sys
@@ -345,10 +346,10 @@ CUSTOMER_FIELD_ALIASES = {
     "Taxpayer Identification No_": ("Taxpayer Identification No_",),
     "Exempt LE KYC Documents": ("Exempt LE KYC Documents",),
 }
-CUSTOMER_REPORT_FIELDS = (
+INVOICE_REPORT_FIELDS = (
+    "Client Code", "Invoice Number",
     "No_", "Name", "Phone Number", "E-Mail", "Currency Code",
-    "VAT Registration No_", "Taxpayer Identification No_",
-    "Exempt LE KYC Documents", "LE KYC Exemption",
+    "Total Amount", "VAT Registration No_", "Taxpayer Identification No_",
 )
 
 
@@ -845,11 +846,21 @@ class BranchSession:
         return out
 
     def qr_invoices(self, day_no: str) -> list[dict[str, str]]:
-        """Return each receipt URL with its Posted POS client and customer numbers."""
+        """Return receipt URLs and available invoice details from Posted POS Document."""
         cols = self._columns_of(self.posted_table)
         qr_col = _find_column(cols, ("FDMS QR Code",))
         client_col = _find_column(cols, ("Client Code",))
         customer_no_col = _find_column(cols, ("Sell-to_Buy-from No_", "Sell-to Buy-from No_"))
+        invoice_no_col = _find_column(
+            cols, ("Invoice No_", "Invoice No", "Invoice Number", "Document No_", "Document Number", "No_"))
+        total_amount_col = _find_column(
+            cols, ("Total Amount Including VAT", "Total Amount", "Amount Including VAT",
+                  "Total Including VAT", "Total Incl. VAT", "Amount Incl. VAT", "Gross Amount", "Amount"))
+        if not invoice_no_col:
+            self.log(f"System invoice-number column not found in '{self.posted_table}'; report values will be blank.",
+                     "warn")
+        if not total_amount_col:
+            self.log(f"Total-amount column not found in '{self.posted_table}'; report values will be blank.", "warn")
         if not qr_col:
             raise BranchError(f"Could not find the FDMS QR Code column in '{self.posted_table}'.")
         if not client_col:
@@ -859,9 +870,14 @@ class BranchSession:
             f"CAST({q(customer_no_col)} AS NVARCHAR(MAX))"
             if customer_no_col else "CAST(NULL AS NVARCHAR(MAX))"
         )
+        invoice_no_expr = (
+            f"CAST({q(invoice_no_col)} AS NVARCHAR(MAX))"
+            if invoice_no_col else "CAST(NULL AS NVARCHAR(MAX))"
+        )
+        total_amount_expr = q(total_amount_col) if total_amount_col else "NULL"
         sql = (
             f"SELECT CAST({q(qr_col)} AS NVARCHAR(MAX)), CAST({q(client_col)} AS NVARCHAR(MAX)), "
-            f"{customer_no_expr} "
+            f"{customer_no_expr}, {invoice_no_expr}, {total_amount_expr} "
             f"FROM {q(self.posted_table)} WITH (NOLOCK) "
             f"WHERE {q('FDMS Fiscal Day No_')} = ? AND {q(qr_col)} IS NOT NULL "
             f"AND DATALENGTH({q(qr_col)}) > 0"
@@ -874,7 +890,7 @@ class BranchSession:
                 cur.execute(
                     sql.replace(f"DATALENGTH({q(qr_col)}) > 0", f"LEN({q(qr_col)}) > 0"), str(day_no))
             except Exception as e:
-                raise BranchError(f"Could not read receipt URLs and invoice codes from "
+                raise BranchError(f"Could not read receipt URLs and invoice details from "
                                   f"'{self.posted_table}': {self.safe(e)}") from e
         out = []
         for row in cur.fetchall():
@@ -882,10 +898,14 @@ class BranchSession:
             if url:
                 code = "" if row[1] is None else str(row[1]).strip()
                 customer_no = "" if row[2] is None else str(row[2]).strip()
+                invoice_no = "" if row[3] is None else str(row[3]).strip()
+                total_amount = "" if row[4] is None else str(row[4]).strip()
                 out.append({
                     "URL": url,
                     "Client Code": code,
                     "Sell-to_Buy-from No_": customer_no,
+                    "Invoice Number": invoice_no,
+                    "Total Amount": total_amount,
                 })
         return out
 
@@ -1154,6 +1174,7 @@ def write_report(path: Path, branch: str, day_no: str, results: list[dict], meta
     amb = wb.add_format({**base, "font_color": "#B9770E", "text_wrap": True})
     bold = wb.add_format({**base, "bold": True})
     plain = wb.add_format(base)
+    amount_fmt = wb.add_format({**base, "num_format": "#,##0.00"})
 
     inv = [r for r in results if r["Type"] == "INVOICE"]
     bad = [r for r in inv if r["Status"] != "PASS"]
@@ -1172,9 +1193,12 @@ def write_report(path: Path, branch: str, day_no: str, results: list[dict], meta
     def sheet(name, color, data, head2, fmt, include_customer_details=False):
         w = wb.add_worksheet(name); w.set_tab_color(color)
         if include_customer_details:
-            fields = ("Client Code",) + CUSTOMER_REPORT_FIELDS + ("Customer Match",)
-            headers = tuple("CLIENT CODE" if f == "Client Code" else f for f in fields) + ("URL", "Status", head2)
-            widths = (18, 18, 28, 17, 24, 16, 22, 30, 22, 20, 16, 70, 12, 80)
+            fields = INVOICE_REPORT_FIELDS
+            headers = tuple(
+                "CLIENT CODE" if f == "Client Code" else "Customer No_" if f == "No_" else f
+                for f in fields
+            ) + ("URL", "Status", head2)
+            widths = (18, 22, 18, 28, 17, 24, 16, 16, 22, 30, 70, 12, 80)
             for col, width in enumerate(widths):
                 w.set_column(col, col, width)
         else:
@@ -1185,7 +1209,19 @@ def write_report(path: Path, branch: str, day_no: str, results: list[dict], meta
         for i, r in enumerate(data, 1):
             if include_customer_details:
                 for col, field in enumerate(fields):
-                    w.write(i, col, r.get(field, ""), fmt)
+                    value = r.get(field, "")
+                    if field == "Total Amount" and value not in ("", None):
+                        try:
+                            value = float(value)
+                        except (TypeError, ValueError):
+                            w.write(i, col, value, fmt)
+                        else:
+                            if math.isfinite(value):
+                                w.write_number(i, col, value, amount_fmt)
+                            else:
+                                w.write(i, col, value, fmt)
+                    else:
+                        w.write(i, col, value, fmt)
                 url_col = len(fields)
                 w.write_url(i, url_col, r["URL"], url_f, r["URL"])
                 w.write(i, url_col + 1, r["Status"], fmt)

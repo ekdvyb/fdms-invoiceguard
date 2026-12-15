@@ -46,7 +46,9 @@ class FakeCursor:
                 t = next(t for t in self.db.tables if f"[{t}]" in s)
                 self.rows = [
                     (u, self.db.client_codes.get((t, u), self.db.client_codes.get(u, "")),
-                     self.db.sell_to_numbers.get((t, u), self.db.sell_to_numbers.get(u, "")))
+                     self.db.sell_to_numbers.get((t, u), self.db.sell_to_numbers.get(u, "")),
+                     self.db.invoice_numbers.get((t, u), self.db.invoice_numbers.get(u, "")),
+                     self.db.total_amounts.get((t, u), self.db.total_amounts.get(u)))
                              for u in urls]
             else:
                 self.rows = [(u,) for u in urls]
@@ -73,11 +75,12 @@ class FakeConn:
 
 class FakeDB:
     def __init__(self, tables, counts=None, urls=None, exports=None, client_codes=None,
-                 customer_rows=None, sell_to_numbers=None):
+                 customer_rows=None, sell_to_numbers=None, invoice_numbers=None, total_amounts=None):
         self.tables, self.counts, self.urls = tables, counts or {}, urls or {}
         self.exports, self.client_codes = exports or {}, client_codes or {}
         self.customer_rows = customer_rows or {}
         self.sell_to_numbers = sell_to_numbers or {}
+        self.invoice_numbers, self.total_amounts = invoice_numbers or {}, total_amounts or {}
         self.log, self.updates = [], []
 
 def install(db):
@@ -206,7 +209,8 @@ class T(unittest.TestCase):
                 "Phone Number": "+263 77 123 4567", "E-Mail": "accounts@example.test",
                 "Currency Code": "USD", "VAT Registration No_": "VAT-101",
                 "Taxpayer Identification No_": "TIN-202", "Exempt LE KYC Documents": "1",
-                "LE KYC Exemption": "Exempt", "Customer Match": "Found"},
+                "LE KYC Exemption": "Exempt", "Customer Match": "Found",
+                "Invoice Number": "SYS-INV-200", "Total Amount": "1234.5"},
                {"URL": "https://x/3", "Status": "PASS", "Detail": "Verified", "Type": "NOTE", "Valid": True}]
         p = core.write_report(Path("/tmp/claude-0/rep.xlsx"), "Karoi", "9", res,
                               {"ZIMRA submission": "NOT SUBMITTED (2 invoice(s))", "Not exported": "2"})
@@ -214,10 +218,19 @@ class T(unittest.TestCase):
         self.assertEqual(wb.sheetnames, ["SUMMARY", "INVALID_INVOICES", "VALID_INVOICES", "CREDIT_DEBIT_NOTES"])
         self.assertEqual(wb["INVALID_INVOICES"]["A1"].value, "CLIENT CODE")
         self.assertEqual(wb["INVALID_INVOICES"]["A2"].value, "C200")
-        self.assertEqual(wb["INVALID_INVOICES"]["C2"].value, "Acme Hardware")
-        self.assertEqual(wb["INVALID_INVOICES"]["H2"].value, "TIN-202")
-        self.assertEqual(wb["INVALID_INVOICES"]["J2"].value, "Exempt")
-        self.assertEqual(wb["INVALID_INVOICES"]["N2"].value, "Bad VAT")
+        self.assertEqual(wb["INVALID_INVOICES"]["B2"].value, "SYS-INV-200")
+        self.assertEqual(wb["INVALID_INVOICES"]["D2"].value, "Acme Hardware")
+        self.assertEqual(wb["INVALID_INVOICES"]["C1"].value, "Customer No_")
+        self.assertEqual(wb["INVALID_INVOICES"]["G1"].value, "Currency Code")
+        self.assertEqual(wb["INVALID_INVOICES"]["H1"].value, "Total Amount")
+        self.assertEqual(wb["INVALID_INVOICES"]["H2"].value, 1234.5)
+        self.assertEqual(wb["INVALID_INVOICES"]["H2"].data_type, "n")
+        self.assertEqual(wb["INVALID_INVOICES"]["J2"].value, "TIN-202")
+        self.assertEqual(wb["INVALID_INVOICES"]["M2"].value, "Bad VAT")
+        headers = [cell.value for cell in wb["INVALID_INVOICES"][1]]
+        self.assertNotIn("Exempt LE KYC Documents", headers)
+        self.assertNotIn("LE KYC Exemption", headers)
+        self.assertNotIn("Customer Match", headers)
         self.assertEqual(wb["VALID_INVOICES"]["A1"].value, "CLIENT CODE")
         summary = {r[0].value: r[1].value for r in wb["SUMMARY"].iter_rows(min_row=1)}
         self.assertEqual(summary["ZIMRA submission"], "NOT SUBMITTED (2 invoice(s))")
@@ -462,19 +475,27 @@ class T(unittest.TestCase):
     def test_qr_invoice_rows_include_client_codes(self):
         table = "X$Posted POS Document"
         db = FakeDB({table: {"cols": ["FDMS Fiscal Day No_", "FDMS QR Code", "Client Code",
-                                      "Sell-to_Buy-from No_"], "rows": []}},
+                                      "Sell-to_Buy-from No_", "No_", "Amount Including VAT"], "rows": []}},
                     urls={"7": ["https://fdms.zimra.co.zw/one", "https://fdms.zimra.co.zw/two"]},
                     client_codes={(table, "https://fdms.zimra.co.zw/one"): "CLIENT-1",
                                   (table, "https://fdms.zimra.co.zw/two"): "CLIENT-2"},
                     sell_to_numbers={(table, "https://fdms.zimra.co.zw/one"): "CUSTOMER-1",
-                                     (table, "https://fdms.zimra.co.zw/two"): "CUSTOMER-2"})
+                                     (table, "https://fdms.zimra.co.zw/two"): "CUSTOMER-2"},
+                    invoice_numbers={(table, "https://fdms.zimra.co.zw/one"): "SYS-INV-1",
+                                     (table, "https://fdms.zimra.co.zw/two"): "SYS-INV-2"},
+                    total_amounts={(table, "https://fdms.zimra.co.zw/one"): 105.75,
+                                   (table, "https://fdms.zimra.co.zw/two"): 250})
         rows = self._session_with_posted_tables(db, table, []).qr_invoices("7")
         self.assertEqual(rows, [
             {"URL": "https://fdms.zimra.co.zw/one", "Client Code": "CLIENT-1",
-             "Sell-to_Buy-from No_": "CUSTOMER-1"},
+             "Sell-to_Buy-from No_": "CUSTOMER-1", "Invoice Number": "SYS-INV-1",
+             "Total Amount": "105.75"},
             {"URL": "https://fdms.zimra.co.zw/two", "Client Code": "CLIENT-2",
-             "Sell-to_Buy-from No_": "CUSTOMER-2"},
+             "Sell-to_Buy-from No_": "CUSTOMER-2", "Invoice Number": "SYS-INV-2",
+             "Total Amount": "250"},
         ])
+        self.assertTrue(any("CAST([No_] AS NVARCHAR(MAX))" in sql and "[Amount Including VAT]" in sql
+                            for sql in db.log))
 
     def test_customer_lookup_and_invoice_enrichment(self):
         table = "X$Customer"

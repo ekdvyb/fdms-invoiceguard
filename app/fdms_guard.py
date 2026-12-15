@@ -1120,7 +1120,7 @@ class App:
             r = core.verify_receipt(session, invoice["URL"], stop=self.abort, pause=self.paused)
             if r is None or r.get("Status") == "STOP":
                 return None
-            for field in ("Client Code",) + core.CUSTOMER_REPORT_FIELDS + ("Customer Match",):
+            for field in core.INVOICE_REPORT_FIELDS:
                 r[field] = invoice.get(field, "")
             with self.lock:
                 self.cnt["done"] += 1

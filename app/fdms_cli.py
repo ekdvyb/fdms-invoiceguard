@@ -75,7 +75,7 @@ def main(argv=None):
     def verify(invoice):
         result = core.verify_receipt(s, invoice["URL"])
         if result is not None:
-            for field in ("Client Code",) + core.CUSTOMER_REPORT_FIELDS + ("Customer Match",):
+            for field in core.INVOICE_REPORT_FIELDS:
                 result[field] = invoice.get(field, "")
         return result
 

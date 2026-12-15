@@ -1,6 +1,6 @@
 # FDMS InvoiceGuard v4.9
 
-v4.9 adds fiscal-day history search: enter a day number, select it from the loaded history, then scan it with the existing review flow. The v4.8 invoice-to-customer matching fix remains in place: customer properties come from the Customer record whose `No_` matches Posted POS Document's `Sell-to_Buy-from No_`, while `Client Code` remains separately included in invoice reports. Matching trims surrounding spaces and ignores case. The large customer details window, v4.6 ZIMRA submission safeguards, customer lookup, invoice reports, and responsive interface remain in place.
+v4.9 adds fiscal-day history search: enter a day number, select it from the loaded history, then scan it with the existing review flow. Invoice reports include the system invoice number and total amount beside the currency code; Customer Match and KYC exemption columns are omitted. The v4.8 invoice-to-customer matching fix remains in place: customer properties come from the Customer record whose `No_` matches Posted POS Document's `Sell-to_Buy-from No_`, while `Client Code` remains separately included in invoice reports. Matching trims surrounding spaces and ignores case. The large customer details window, v4.6 ZIMRA submission safeguards, customer lookup, invoice reports, and responsive interface remain in place.
 
 ## Submission check
 

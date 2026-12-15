@@ -50,7 +50,7 @@ The **Customers** lookup searches the selected branch's `$Customer` table as you
 
 Invoice customer properties are joined using Posted POS Document's `Sell-to_Buy-from No_` and Customer's `No_`. The separate `Client Code` is still included in the invoice report.
 
-Both valid and invalid invoice sheets include the client code and customer details. `Exempt LE KYC Documents` value `0` is shown as **Not exempt**; `1` is shown as **Exempt**. The report summary identifies the customer table and notes incomplete lookups.
+Both valid and invalid invoice sheets include the client code, system invoice number, customer details, currency code, and total amount (next to the currency code). KYC exemption and customer-match fields are omitted from the report. The report summary identifies the customer table and notes incomplete lookups.
 
 ### Legacy SQL servers (e.g. Jerera)
 If a branch fails with `SSL provider: error:0a000102:ssl routines::unsupported protocol`, that server cannot speak TLS 1.2, which ODBC Driver 18 requires. The app now retries automatically with an older ODBC driver if one is installed. To fix it permanently, either enable TLS 1.2 on that SQL Server, install **ODBC Driver 17 for SQL Server**, or pin a driver for just that branch:
