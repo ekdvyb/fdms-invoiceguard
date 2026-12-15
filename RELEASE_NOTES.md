@@ -16,8 +16,8 @@ v4.9 adds fiscal-day history search: enter a day number, select it from the load
 - Customer cards show `No_`, name, phone, email, currency code, VAT Registration No_, Taxpayer Identification No_, and LE KYC exemption.
 - Open a large customer detail window from the selected search result using **Full customer details** or double-click.
 - Selecting a failed invoice's **View customer card** action searches by its client code.
-- Valid and invalid invoice report sheets include the client code and matching customer fields. The report summary records the customer table and whether lookup was complete.
-- `Exempt LE KYC Documents` value `0` means **Not exempt**; `1` means **Exempt**.
+- Valid and invalid invoice report sheets include the client code, system invoice number, customer details, currency code, and total amount; Customer Match and KYC exemption fields are not included. The report summary records the customer table and whether lookup was complete.
+- On the customer card, `Exempt LE KYC Documents` value `0` means **Not exempt**; `1` means **Exempt**.
 
 ## Packages
 
