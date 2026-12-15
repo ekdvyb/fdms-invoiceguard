@@ -1,4 +1,4 @@
-# FDMS InvoiceGuard v4.8
+# FDMS InvoiceGuard v4.9
 ZEROBUG INC
 
 A desktop app for Windows, Debian/Ubuntu and Fedora/RHEL. You pick a **branch**. It connects, reads that branch's *Fiscal Day Entry* table, works out which fiscal day needs verifying, checks every invoice of that day with ZIMRA, and writes an Excel report. Every day is tagged with its **Reconciliation Mode** (auto / manual / auto-close failed).
@@ -9,10 +9,10 @@ Pre-built packages are published on the [Releases](../../releases/latest) page:
 
 | Platform | Asset | Install |
 |---|---|---|
-| Windows 10/11 (64-bit) | `FDMS_InvoiceGuard_Setup_4.8.exe` | Run the installer |
-| Debian / Ubuntu | `fdms-invoiceguard_4.8_all.deb` | `sudo apt install ./fdms-invoiceguard_4.8_all.deb` |
-| Fedora / RHEL / Rocky / Alma | `fdms-invoiceguard-4.8.noarch.rpm` | `sudo dnf install ./fdms-invoiceguard-4.8.noarch.rpm` |
-| Source | `FDMS_InvoiceGuard_v4.8_source.zip` | Complete v4.8 source tree |
+| Windows 10/11 (64-bit) | `FDMS_InvoiceGuard_Setup_4.9.exe` | Run the installer |
+| Debian / Ubuntu | `fdms-invoiceguard_4.9_all.deb` | `sudo apt install ./fdms-invoiceguard_4.9_all.deb` |
+| Fedora / RHEL / Rocky / Alma | `fdms-invoiceguard-4.9.noarch.rpm` | `sudo dnf install ./fdms-invoiceguard-4.9.noarch.rpm` |
+| Source | `FDMS_InvoiceGuard_v4.9_source.zip` | Complete v4.9 source tree |
 
 After installing on Linux, run `sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh` once to add the Microsoft ODBC Driver 18 for SQL Server.
 
@@ -27,7 +27,7 @@ Newest fiscal day first, one row per day (the latest entry for a day decides its
 
 Nothing starts automatically. The banner tells you *which* day was selected and the **SCAN DAY** button starts verification only when you press it. In Settings you can turn on *Start scanning automatically once the day is found* if you do want it to run straight away.
 
-The recent days are shown as cards with status, **reconciliation mode**, open/close time and invoice count. Click a card to override the selection.
+The recent days are shown as cards with status, **reconciliation mode**, open/close time and invoice count. Click a card to override the selection, or enter a fiscal day number beside the history and choose **Find day** to select an older day from the loaded history. The existing **SCAN DAY** button then scans that selected day.
 
 ## Reconciliation Mode (v4.1)
 The *Fiscal Day Entry* table's `Reconciliation Mode` column is read for every day. The app understands
@@ -94,17 +94,17 @@ The layout reflows instead of clipping: the branch rail collapses on narrow wind
 
 ## Install
 ### Windows
-On a Windows PC with Python 3.10+ (64-bit): double-click `packaging\windows\build_windows.bat`. It produces `dist\FDMS_InvoiceGuard\FDMS_InvoiceGuard.exe` and, if Inno Setup 6 is installed, `dist\FDMS_InvoiceGuard_Setup_4.8.exe`. The package excludes pandas; Windows' built-in "SQL Server" ODBC driver is enough.
+On a Windows PC with Python 3.10+ (64-bit): double-click `packaging\windows\build_windows.bat`. It produces `dist\FDMS_InvoiceGuard\FDMS_InvoiceGuard.exe` and, if Inno Setup 6 is installed, `dist\FDMS_InvoiceGuard_Setup_4.9.exe`. The package excludes pandas; Windows' built-in "SQL Server" ODBC driver is enough.
 
 ### Debian / Ubuntu
 ```
-sudo apt install ./fdms-invoiceguard_4.8_all.deb
+sudo apt install ./fdms-invoiceguard_4.9_all.deb
 sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh   # Microsoft ODBC Driver 18 (needed on Linux)
 fdms-invoiceguard                                              # or the menu entry
 ```
 ### Fedora / RHEL / Rocky / Alma
 ```
-sudo dnf install ./fdms-invoiceguard-4.8.noarch.rpm
+sudo dnf install ./fdms-invoiceguard-4.9.noarch.rpm
 sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh
 ```
 (RHEL-family needs EPEL for `python3-pyodbc`.) The SQL login is requested when you pick a branch and again on every branch switch; it is never saved to disk.

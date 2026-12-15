@@ -1,6 +1,6 @@
-# FDMS InvoiceGuard v4.8
+# FDMS InvoiceGuard v4.9
 
-v4.8 fixes invoice-to-customer matching. Customer properties now come from the Customer record whose `No_` matches Posted POS Document's `Sell-to_Buy-from No_`; `Client Code` remains separately included in invoice reports. Matching trims surrounding spaces and ignores case. The large customer details window, v4.6 ZIMRA submission safeguards, customer lookup, invoice reports, and responsive interface remain in place.
+v4.9 adds fiscal-day history search: enter a day number, select it from the loaded history, then scan it with the existing review flow. The v4.8 invoice-to-customer matching fix remains in place: customer properties come from the Customer record whose `No_` matches Posted POS Document's `Sell-to_Buy-from No_`, while `Client Code` remains separately included in invoice reports. Matching trims surrounding spaces and ignores case. The large customer details window, v4.6 ZIMRA submission safeguards, customer lookup, invoice reports, and responsive interface remain in place.
 
 ## Submission check
 
@@ -23,17 +23,17 @@ v4.8 fixes invoice-to-customer matching. Customer properties now come from the C
 
 | Platform | File |
 |---|---|
-| Windows 10/11 x64 | `FDMS_InvoiceGuard_Setup_4.8.exe` |
-| Debian / Ubuntu | `fdms-invoiceguard_4.8_all.deb` |
-| Fedora / RHEL / Rocky / Alma | `fdms-invoiceguard-4.8.noarch.rpm` |
-| Full source snapshot | `FDMS_InvoiceGuard_v4.8_source.zip` |
+| Windows 10/11 x64 | `FDMS_InvoiceGuard_Setup_4.9.exe` |
+| Debian / Ubuntu | `fdms-invoiceguard_4.9_all.deb` |
+| Fedora / RHEL / Rocky / Alma | `fdms-invoiceguard-4.9.noarch.rpm` |
+| Full source snapshot | `FDMS_InvoiceGuard_v4.9_source.zip` |
 | Checksums | `SHA256SUMS` |
 
 ## Install
 
 - **Windows:** run the installer. It upgrades earlier 4.x installations in place.
-- **Debian/Ubuntu:** `sudo apt install ./fdms-invoiceguard_4.8_all.deb`, then run `sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh`.
-- **Fedora/RHEL:** `sudo dnf install ./fdms-invoiceguard-4.8.noarch.rpm`, then run `sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh`.
+- **Debian/Ubuntu:** `sudo apt install ./fdms-invoiceguard_4.9_all.deb`, then run `sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh`.
+- **Fedora/RHEL:** `sudo dnf install ./fdms-invoiceguard-4.9.noarch.rpm`, then run `sudo /usr/share/doc/fdms-invoiceguard/install-odbc-driver.sh`.
 
 Requires Python 3.10+ on Windows; Linux packages install their Python dependencies. A SQL login and Microsoft ODBC Driver 18 for SQL Server are required. Customer queries use read-only SQL and `NOLOCK`; the app does not modify the Customer table.
 

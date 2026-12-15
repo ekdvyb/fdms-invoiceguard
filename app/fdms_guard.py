@@ -311,8 +311,21 @@ class App:
                                    fg=TINT_FG["none"], anchor="w", justify="left", wraplength=760, padx=16, pady=12)
         self.lbl_banner.pack(fill="x")
 
-        tk.Label(main, text="FISCAL DAY HISTORY  ·  click any day to scan it instead", font=self.F(8, True), bg=C_BG,
-                 fg=C_MUTED).pack(anchor="w", padx=26, pady=(16, 6))
+        history_head = tk.Frame(main, bg=C_BG)
+        history_head.pack(fill="x", padx=26, pady=(16, 6))
+        tk.Label(history_head, text="FISCAL DAY HISTORY  ·  click a day to select it", font=self.F(8, True),
+                 bg=C_BG, fg=C_MUTED).pack(side="left")
+        self.fiscal_day_search_var = tk.StringVar()
+        self.btn_find_fiscal_day = self.btn(history_head, "Find day", self._find_fiscal_day)
+        self.btn_find_fiscal_day.pack(side="right")
+        self.fiscal_day_search_entry = tk.Entry(
+            history_head, textvariable=self.fiscal_day_search_var, bg=C_CARD, fg=C_TEXT,
+            insertbackground=C_TEXT, relief="flat", font=self.F(9), width=10,
+            highlightthickness=1, highlightbackground=C_BORDER, highlightcolor=C_ACCENT,
+        )
+        self.fiscal_day_search_entry.pack(side="right", ipady=5, padx=(8, 6))
+        tk.Label(history_head, text="Day #", font=self.F(8, True), bg=C_BG, fg=C_SUB).pack(side="right")
+        self.fiscal_day_search_entry.bind("<Return>", lambda _e: self._find_fiscal_day())
         self.timeline = tk.Frame(main, bg=C_BG, height=150)
         self.timeline.pack(fill="x", padx=26)
         self.timeline.pack_propagate(False)
@@ -772,7 +785,7 @@ class App:
         cols = getattr(self, "card_cols", 5)
         for c in range(cols):
             self.timeline.columnconfigure(c, weight=1, uniform="d")
-        shown = self.days[: self.settings["history_days"]]
+        shown = self.days[: min(self.settings["history_days"], 5)]
         # make sure the chosen day is visible even if it is older than the strip
         if self.selected and self.selected.day_no not in {d.day_no for d in shown}:
             shown = shown[:-1] + [self.selected] if len(shown) >= 5 else shown + [self.selected]
@@ -826,6 +839,36 @@ class App:
             self.btn_scan.config(state="normal", text=f"  SCAN DAY {self.selected.day_no}  ")
         else:
             self.btn_scan.config(state="disabled", text="  No day selected  ")
+
+    def _find_fiscal_day(self):
+        if self.running:
+            return
+        day_no = self.fiscal_day_search_var.get().strip()
+        if not day_no:
+            messagebox.showwarning("Find fiscal day", "Enter a fiscal day number to search.", parent=self.root)
+            self.fiscal_day_search_entry.focus_set()
+            return
+        if not self.days:
+            messagebox.showwarning(
+                "Fiscal day history unavailable",
+                "Select a branch and wait for its fiscal day history to load before searching.",
+                parent=self.root,
+            )
+            self.fiscal_day_search_entry.focus_set()
+            return
+        day = next((item for item in self.days if item.day_no == day_no), None)
+        if day is None:
+            messagebox.showwarning(
+                "Fiscal day not found",
+                f"Fiscal day {day_no} is not in the loaded history. Check the number or increase Search depth in Settings.",
+                parent=self.root,
+            )
+            self.fiscal_day_search_entry.focus_set()
+            return
+        self.selected = day
+        self._render_cards()
+        self._sync_scan_button()
+        self.log_w(f"Fiscal day {day_no} selected from history.", "info")
 
     def _set_chip(self, text, color):
         self.chip.config(text=text, fg=color)
@@ -1004,6 +1047,8 @@ class App:
         self.pause_acc = 0.0
         self.t0 = time.time()
         self.btn_scan.config(state="disabled", text="  Preparing…  ")
+        self.btn_find_fiscal_day.config(state="disabled")
+        self.fiscal_day_search_entry.config(state="disabled")
         self.btn_pause.config(state="disabled", text="⏸  Pause")
         self.btn_abort.config(state="normal", bg=C_BAD, fg="white")
         self.btn_refresh.config(state="disabled")
@@ -1182,6 +1227,8 @@ class App:
         self.btn_pause.config(state="disabled", text="⏸  Pause")
         self.btn_abort.config(state="disabled", bg=C_CARD, fg=C_TEXT, text="⏹  Stop")
         self.btn_refresh.config(state="normal")
+        self.btn_find_fiscal_day.config(state="normal")
+        self.fiscal_day_search_entry.config(state="normal")
         self._sync_scan_button()
 
     def _finish_scan(self, aborted, saved):
